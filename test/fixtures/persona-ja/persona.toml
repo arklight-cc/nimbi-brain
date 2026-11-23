@@ -76,3 +76,6 @@ text = "候補から"
 weight = 1
 weakWeight = 1
 topics = true
+
+[presence]
+byeNote = "お別れなら bye と書く。"

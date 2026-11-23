@@ -108,6 +108,14 @@ export const personaSchema = z
       })
       .strict()
       .optional(),
+    /** Joining and leaving calls. Needed by presence. */
+    presence: z
+      .object({
+        /** With a reply after a possible goodbye: write bye in the header if it really is one. */
+        byeNote: z.string(),
+      })
+      .strict()
+      .optional(),
     /** Short texts the dialogue puts into the conversation. */
     dialogue: z
       .object({
