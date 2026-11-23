@@ -32,6 +32,8 @@ export const langSchema = z.object({
     closers: z.string().default(''),
     /** Ends that may still grow (a "…" is often followed by more), so the splitter waits. */
     growing: z.string().default(''),
+    /** Marks that end a phrase when looking for repeated phrases and openings (see dialogue/repeat.ts). */
+    phrase: z.string().min(1),
   }).strict(),
   /**
    * Turning text into something a voice can read, applied in order after the language-neutral

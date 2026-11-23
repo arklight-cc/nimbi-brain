@@ -15,7 +15,7 @@ const WINDOW = 5;
 const MIN_SHARED = 6;
 
 function marks(lang: Lang) {
-  const all = classOf(lang.sentences.clause + lang.sentences.stops + '…');
+  const all = classOf(lang.sentences.phrase);
   return {
     /** An opening: up to the first mark, only when it is at most 4 characters ("Uh," "Hmm,"). */
     opening: new RegExp(`^([^${all.slice(1, -1)}]{1,4})${all}`),

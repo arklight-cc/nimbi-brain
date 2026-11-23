@@ -53,7 +53,7 @@ describe('loading a persona and a language pack', () => {
     expect(() => loadPersona(dir)).toThrow('persona.header.defaultMove: is not one of header.moves');
     expect(() => loadLang(dir)).toThrow('no language pack');
     // a key in the wrong table (TOML puts keys after [sentences] inside it) is an error, not silently ignored
-    writeFileSync(join(dir, 'lang.toml'), 'code = "ja"\n[sentences]\nend = "。"\nstops = "。"\nspeakable = []\n');
+    writeFileSync(join(dir, 'lang.toml'), 'code = "ja"\n[sentences]\nend = "。"\nstops = "。"\nphrase = "。"\nspeakable = []\n');
     expect(() => loadLang(dir)).toThrow('lang.sentences');
   });
 });
@@ -172,6 +172,12 @@ describe('repeated phrases', () => {
     expect(repeatNote(['きょうは暑いね。', 'うん、アイス食べたい。'], persona, lang)).toBe('');
     expect(repeatNote(['（黙って聞いた）', '（黙って聞いた）'], persona, lang)).toBe('');
     expect(repeatNote(['もしかして？'], persona, lang)).toBe('');
+  });
+
+  it('uses the same phrase marks as the old bot (、。！？!?…, not ，)', () => {
+    // "えー，" is not an opening: "，" is not a phrase mark
+    expect(repeatNote(['えー，そうなの？', 'えー，ほんとに？'], persona, lang)).not.toContain('で始める');
+    expect(repeatNote(['えー、そうなの？', 'えー、ほんとに？'], persona, lang)).toContain('「えー」で始める');
   });
 
   it('cuts after a number of sentences, keeping closing brackets', () => {
