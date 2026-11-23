@@ -41,6 +41,17 @@ export const personaSchema = z
       })
       .strict()
       .default({}),
+    /**
+     * Mood: how hard she is to stop when talked over (0 to 1). Each reply pulls it back towards base by
+     * pull, then moves it by shift[the feeling she acted].
+     */
+    mood: z
+      .object({
+        base: z.number().min(0).max(1),
+        pull: z.number().min(0).max(1),
+        shift: z.record(z.number()).default({}),
+      })
+      .strict(),
     /** Pieces of the persona prompt (prompt.md) that depend on settings. */
     prompt: z
       .object({
@@ -84,6 +95,7 @@ export const personaSchema = z
   .superRefine((p, ctx) => {
     if (!p.header.moves.includes(p.header.defaultMove)) ctx.addIssue({ code: 'custom', path: ['header', 'defaultMove'], message: 'is not one of header.moves' });
     if (!p.header.moods.includes(p.header.defaultMood)) ctx.addIssue({ code: 'custom', path: ['header', 'defaultMood'], message: 'is not one of header.moods' });
+    for (const k of Object.keys(p.mood.shift)) if (!p.header.moods.includes(k)) ctx.addIssue({ code: 'custom', path: ['mood', 'shift', k], message: 'is not one of header.moods' });
     for (const m of p.prompt.throughMoves) if (!p.header.moves.includes(m)) ctx.addIssue({ code: 'custom', path: ['prompt', 'throughMoves'], message: `"${m}" is not one of header.moves` });
   });
 

@@ -15,6 +15,11 @@ note = "最近の返事で、同じ言い回しを何度も使っている（{fo
 item = "「{text}」"
 opening = "「{text}」で始める"
 
+[mood]
+base = 0.3
+pull = 0.3
+shift = { neutral = 0, smug = 0.1, happy = 0.15 }
+
 [prompt]
 named = "名前は「{name}」。"
 unnamed = "名前はまだない。"
