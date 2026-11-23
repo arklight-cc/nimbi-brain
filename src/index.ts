@@ -9,3 +9,7 @@ export * from './mood.ts';
 export * from './persona.ts';
 export * from './personaModule.ts';
 export * from './text.ts';
+export * from './talk/words.ts';
+export * from './talk/judge.ts';
+export * from './talk/talker.ts';
+export * from './talk/module.ts';

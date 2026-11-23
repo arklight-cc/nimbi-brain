@@ -26,3 +26,35 @@ format = "{month}月{day}日（{weekday}）{hour}時{minute}分"
 [speaker]
 open = "［"
 close = "］"
+
+[heard]
+# text is evened out before matching: NFKC, lower case, then these are removed
+strip = '[\s、。，．,.!?！？「」『』（）()…・〜~]'
+# katakana is matched as hiragana (speech recognition writes either)
+kanaToHiragana = true
+# stop words: one of these at the start makes her stop sooner (both kana and kanji, recognition gives either)
+stopWords = [
+  "いっかいとまって", "一回止まって", "ちょっとまって", "ちょっと待って", "ちょっとすとっぷ",
+  "すとっぷ", "だまって", "黙って", "とまって", "止まって", "とめて", "止めて", "やめて", "まって", "待って",
+]
+# meaningless openings allowed before a stop word
+stopLead = '^(?:あ|えっ?|ねえ|ねー|いや|うん|ちょ(?!っと))+'
+# endings after a stop word that keep it a command
+stopTail = '^(?:ってば|て(?:よ|ね)?|よ|ね|ください|くれ|ちょうだい)'
+# an emphatic ending that is not a quote ("待ってってば")
+stopEmphasis = '^ってば'
+# a quote that is really a strong command ("待ってって言ってるでしょ")
+stopInsist = '^って(?:い|言)って'
+# right after a stop word, these mean it was only quoted ("「待って」って言ったんだよね")
+stopQuote = '^(?:って|と(?:い|言)|とか|みたいな)'
+# backchannels and laughter: the whole (evened-out) text is one of these
+backchannels = [
+  '(?:うん)+', 'うーん', '(?:はい)+', 'へ[ーえ]+', 'ほ[ーお]+', 'ふ[ーう]*ん', 'え[ーえ]+', 'あ[ーあ]+', 'お[ーお]+',
+  'なるほど(?:ね)?', 'そっか', 'そうか', 'そうなんだ', 'たしかに', '確かに', 'まじ(?:で)?', 'は{2,}', 'ふ{2,}', 'w+', 'ok(?:ay)?', 'おっけー?',
+]
+# a result that is not a word (breath and small noises are often heard as one kana, 2026-11-14)
+filler = '^[ぁ-んァ-ヶー]$'
+# laughter written out, the whole text (not evened out; case is ignored)
+laughter = '^[\s、。！!？?…ー〜~]*(?:あはは+|ははは*|わはは+|ふふふ*|へへへ*|えへへ+|くくく*|[wｗ]+)[\s、。！!？?…ー〜~]*$'
+# sentence endings after which a longer pause comes (trailing off)
+trailingOff = ["…", "‥", "..."]

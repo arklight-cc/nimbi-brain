@@ -52,6 +52,25 @@ export const personaSchema = z
         shift: z.record(z.number()).default({}),
       })
       .strict(),
+    /**
+     * How each move is delivered (relative: speed 1, pitch 0, intonation 1 are normal). prePauseMs: silence
+     * before it. Moves not listed are read plainly.
+     */
+    delivery: z
+      .record(
+        z
+          .object({
+            speed: z.number().positive(),
+            pitch: z.number(),
+            intonation: z.number().nonnegative(),
+            dynamics: z.number().nonnegative(),
+            volume: z.number().nonnegative(),
+            prePauseMs: z.number().nonnegative(),
+          })
+          .partial()
+          .strict(),
+      )
+      .default({}),
     /** Pieces of the persona prompt (prompt.md) that depend on settings. */
     prompt: z
       .object({
@@ -88,6 +107,10 @@ export const personaSchema = z
         whoRule: z.string(),
         whoOther: z.string(),
         whoOwner: z.string(),
+        /** Put into the conversation when the owner laughed (while she talked, or laughter only). */
+        laughed: z.string(),
+        /** Noted with the reply when they laughed while saying it. */
+        laughing: z.string(),
       })
       .strict(),
   })
@@ -95,6 +118,7 @@ export const personaSchema = z
   .superRefine((p, ctx) => {
     if (!p.header.moves.includes(p.header.defaultMove)) ctx.addIssue({ code: 'custom', path: ['header', 'defaultMove'], message: 'is not one of header.moves' });
     if (!p.header.moods.includes(p.header.defaultMood)) ctx.addIssue({ code: 'custom', path: ['header', 'defaultMood'], message: 'is not one of header.moods' });
+    for (const k of Object.keys(p.delivery)) if (!p.header.moves.includes(k)) ctx.addIssue({ code: 'custom', path: ['delivery', k], message: 'is not one of header.moves' });
     for (const k of Object.keys(p.mood.shift)) if (!p.header.moods.includes(k)) ctx.addIssue({ code: 'custom', path: ['mood', 'shift', k], message: 'is not one of header.moods' });
     for (const m of p.prompt.throughMoves) if (!p.header.moves.includes(m)) ctx.addIssue({ code: 'custom', path: ['prompt', 'throughMoves'], message: `"${m}" is not one of header.moves` });
   });

@@ -20,6 +20,9 @@ base = 0.3
 pull = 0.3
 shift = { neutral = 0, smug = 0.1, happy = 0.15 }
 
+[delivery]
+tease = { speed = 1.15, pitch = 0.02 }
+
 [prompt]
 named = "名前は「{name}」。"
 unnamed = "名前はまだない。"
@@ -51,3 +54,5 @@ ownerUnknown = "ユーザー"
 whoRule = "［名前］はその人、ほかは{owner}。{now}"
 whoOther = "いまは「{cur}」。{owner}ではない。"
 whoOwner = "いまは{owner}。"
+laughed = "（笑った）"
+laughing = "笑いながら言った。"

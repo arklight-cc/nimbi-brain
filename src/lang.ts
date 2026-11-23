@@ -55,6 +55,36 @@ export const langSchema = z.object({
     .strict(),
   /** The marks around a speaker's name at the start of a line, for people other than the owner: "[Name]hello". */
   speaker: z.object({ open: z.string().min(1), close: z.string().min(1) }).strict(),
+  /** Reading what the owner said in a call: stop words, backchannels, laughter (barge-in). Needed by the voice conversation. */
+  heard: z
+    .object({
+      /** Removed from text before matching (after NFKC and lower case); a character class. */
+      strip: regex,
+      /** Katakana is matched as hiragana. */
+      kanaToHiragana: z.boolean().default(false),
+      /** Said at the start, she stops sooner. Matched in the evened-out text, longest first. */
+      stopWords: z.array(z.string().min(1)).min(1),
+      /** Meaningless openings allowed before a stop word. */
+      stopLead: regex.optional(),
+      /** Endings after a stop word that keep it a command. */
+      stopTail: regex.optional(),
+      /** An emphatic ending that is not a quote; ignored when checking for one. */
+      stopEmphasis: regex.optional(),
+      /** A quote that is really a strong command. */
+      stopInsist: regex.optional(),
+      /** Right after a stop word: it was only quoted. */
+      stopQuote: regex.optional(),
+      /** The whole evened-out text is one of these: a backchannel or laughter, no content. */
+      backchannels: z.array(regex).min(1),
+      /** Not a word (breath or noise heard as one sound), matched in the evened-out text. */
+      filler: regex.optional(),
+      /** Laughter written out (the whole text, case ignored). */
+      laughter: regex.optional(),
+      /** Sentence endings after which a longer pause comes. */
+      trailingOff: z.array(z.string().min(1)).default([]),
+    })
+    .strict()
+    .optional(),
 }).strict();
 export type Lang = z.output<typeof langSchema>;
 

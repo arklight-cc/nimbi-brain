@@ -42,6 +42,13 @@ export class MoodModule implements NimbiModule {
       set: (v) => change(Math.min(1, Math.max(0, v))),
     });
     ctx.bus.on('brain.mood', ({ value, before, feeling }) => ctx.log.info(`mood ${before} -> ${value}${feeling ? ` (${feeling})` : ''}`));
+    // how long she must be talked over before she stops, when the voice conversation runs
+    const stopsAfter = () => {
+      if (!ctx.services.has('talk')) return '';
+      const y = ctx.services.get('talk').yieldMs();
+      const sec = (ms: number) => (ms / 1000).toFixed(1);
+      return `; talked over, she stops after about ${sec(y.general)} s, or ${sec(y.stopWord)} s with a stop word`;
+    };
     ctx.commands.register({
       name: 'mood',
       usage: 'mood [0-1]',
@@ -50,13 +57,13 @@ export class MoodModule implements NimbiModule {
       permission: 'control',
       run: ({ args, out }) => {
         if (args[0] === undefined) {
-          out(`mood ${this.value} (baseline ${m.base})`);
+          out(`mood ${this.value} (baseline ${m.base})${stopsAfter()}`);
           return;
         }
         const v = Number(args[0]);
         if (!Number.isFinite(v) || v < 0 || v > 1) throw new Error(`wants a number from 0 to 1, got "${args[0]}"`);
         change(v);
-        out(`mood ${this.value}`);
+        out(`mood ${this.value}${stopsAfter()}`);
       },
     });
   }
