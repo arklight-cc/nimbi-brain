@@ -79,3 +79,14 @@ topics = true
 
 [presence]
 byeNote = "お別れなら bye と書く。"
+
+[text]
+dmNote = "DM で話している。"
+channelNote = "#{where} で話している。"
+reactionNote = "絵文字を付けられる。"
+callIn = "誘われているなら join。"
+callOut = "相手は通話にいない。"
+called = "（呼ばれた）"
+followNote = "{sec}秒返事がない。"
+followHint = "（{sec}秒返事がない。{usual}）"
+followUsual = "ふだん{sec}秒。"

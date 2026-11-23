@@ -1,0 +1,183 @@
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Kernel, type LlmRequest, type NimbiModule, type TextPlace } from '@arklight/nimbi-kernel';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Dialogue, loadLang, loadPersona, PersonaModule, readMs, TextTalkModule, typicalDelay, typingMs } from '../src/index.ts';
+
+const fixtures = join('test', 'fixtures');
+const persona = loadPersona(join(fixtures, 'persona-ja'));
+const lang = loadLang(join(fixtures, 'lang-ja'));
+const provider = (id: string, impl: unknown): NimbiModule => ({ id, provides: [id], needs: [], start: async (ctx) => ctx.services.provide(id as never, impl as never), stop: async () => {} });
+const DM: TextPlace = { kind: 'dm' };
+const CH: TextPlace = { kind: 'channel', channelId: 'ch1', name: 'general' };
+
+function setup(replies: Record<string, string>, o: { score?: string; random?: number; config?: Record<string, unknown> } = {}) {
+  const seen: LlmRequest[] = [];
+  const llm = {
+    name: 'fake',
+    async *stream(req: LlmRequest) {
+      seen.push(req);
+      if (req.system[0]!.text.startsWith('もう1通')) {
+        yield o.score ?? '100';
+        return;
+      }
+      const last = req.messages.at(-1)?.text ?? '';
+      const key = Object.keys(replies).find((k) => last.includes(k));
+      const r = key ? replies[key]! : '⟦react neutral⟧\nふーん。';
+      for (let i = 0; i < r.length; i += 3) yield r.slice(i, i + 3);
+    },
+    json: async () => ({}) as never,
+    listModels: async () => [],
+  };
+  const settings = { name: '', userName: '', extraPrompt: '', through: true, proactive: true, maxOutputTokens: 200, minSentenceChars: 0, splitFirstClause: false, minClauseChars: 3, maxSentences: 0, historyChars: 2500, historyDropChars: 0 };
+  const dialogue = new Dialogue(llm, { persona, lang, settings, now: () => new Date(2026, 10, 24, 22, 0) });
+  const s = { sent: [] as string[], typing: 0, reacted: [] as string[], chats: [] as string[], joins: [] as string[], channel: null as string | null, owner: null as string | null };
+  const k = new Kernel({ config: { persona: { dir: join(fixtures, 'persona-ja'), langDir: join(fixtures, 'lang-ja') }, text: o.config ?? {} }, dataRoot: mkdtempSync(join(tmpdir(), 'text-')) });
+  k.add(
+    new PersonaModule(),
+    new TextTalkModule({ random: () => o.random ?? 0.5 }),
+    provider('talk', {
+      dialogue,
+      get lines() {
+        return dialogue.lines.map((u) => ({ role: u.role, text: u.text }));
+      },
+      textContext: async () => undefined,
+      proactiveContext: async () => ({ note: '（先に話す）' }),
+      chat: (t: string) => s.chats.push(t),
+    }),
+    provider('llm', { forRole: () => llm }),
+    provider('text', {
+      maxLength: 1900,
+      send: async (p: TextPlace, t: string) => void s.sent.push(`${p.kind === 'dm' ? 'DM' : p.name}: ${t}`),
+      typing: async () => void s.typing++,
+      react: async (id: string, _p: TextPlace, e: string) => void s.reacted.push(`${id} ${e}`),
+    }),
+    provider('voice', { get channelId() { return s.channel; }, ownerChannel: () => s.owner }),
+    provider('presence', { joinOwner: async (why: string) => (s.joins.push(why), s.owner !== null), leave: () => {} }),
+  );
+  const msg = (text: string, place: TextPlace = DM, mentioned = false, id = 'm1') => k.bus.emit('text.message', { id, place, text, mentioned });
+  return { k, s, seen, msg, dialogue };
+}
+
+describe('talking in text', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ now: new Date(2026, 10, 24, 22, 0) });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('reads, shows typing for as long as typing takes, then sends; and records it', async () => {
+    const t = setup({ ゲーム: '⟦tease smug⟧\nまたゲーム？' });
+    await t.k.start();
+    t.msg('ゲームしてた');
+    await vi.advanceTimersByTimeAsync(readMs(() => 0.5) - 10);
+    expect(t.s.typing).toBe(0);
+    await vi.advanceTimersByTimeAsync(20);
+    expect(t.s.typing).toBe(1);
+    expect(t.s.sent).toEqual([]);
+    await vi.advanceTimersByTimeAsync(typingMs('またゲーム？', () => 0.5));
+    expect(t.s.sent).toEqual(['DM: またゲーム？']);
+    expect(t.seen[0]!.messages.at(-1)!.text).toContain('DM で話している。絵文字を付けられる。');
+    expect(t.dialogue.lines.map((l) => l.text)).toEqual(['ゲームしてた', 'またゲーム？']);
+    await t.k.stop();
+  });
+
+  it('a second message while she types is answered together with the first', async () => {
+    const t = setup({}, { config: { follow: false } });
+    await t.k.start();
+    t.msg('ねえ');
+    await vi.advanceTimersByTimeAsync(2000);
+    t.msg('きいてる？');
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(t.s.sent).toEqual(['DM: ふーん。']);
+    expect(t.dialogue.lines[0]!.text).toBe('ねえ\nきいてる？');
+    await t.k.stop();
+  });
+
+  it('reacts with the emoji in the header', async () => {
+    const t = setup({ 見て: '⟦react happy 😆⟧\nすごい！' });
+    await t.k.start();
+    t.msg('これ見て', DM, false, 'm9');
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(t.s.reacted).toEqual(['m9 😆']);
+    await t.k.stop();
+  });
+
+  it('in a channel: answers a mention, then the owner there for a while', async () => {
+    const t = setup({}, { config: { channelWindowMinutes: 5, follow: false } });
+    await t.k.start();
+    t.msg('ひとりごと', CH);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(t.s.sent).toEqual([]);
+    t.msg('', CH, true);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(t.dialogue.lines[0]!.text).toBe('（呼ばれた）');
+    expect(t.seen[0]!.messages.at(-1)!.text).toContain('#general で話している。');
+    t.msg('それでさ', CH);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(t.s.sent).toEqual(['general: ふーん。', 'general: ふーん。']);
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    t.msg('まだいる？', CH);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(t.s.sent).toHaveLength(2);
+    await t.k.stop();
+  });
+
+  it('when the owner is in her call, a DM is answered aloud', async () => {
+    const t = setup({});
+    t.s.channel = 'c1';
+    t.s.owner = 'c1';
+    await t.k.start();
+    t.msg('聞こえる？');
+    expect(t.s.chats).toEqual(['聞こえる？']);
+    await t.k.stop();
+  });
+
+  it('an invitation: the note says whether the owner is in a call; join in the header makes her join', async () => {
+    const t = setup({ 通話: '⟦react happy join⟧\nいいよ、いく！' });
+    t.s.owner = 'c1';
+    await t.k.start();
+    t.msg('通話しよ');
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(t.seen[0]!.messages.at(-1)!.text).toContain('誘われているなら join。');
+    expect(t.s.joins).toEqual(['called in DM']);
+    await t.k.stop();
+  });
+
+  it('one more message when the owner stops answering, then no more', async () => {
+    const t = setup({ ねむ: '⟦react neutral short⟧\nわたしも。', 先に話す: '⟦react neutral⟧\nもう寝た？' }, { score: '100' });
+    await t.k.start();
+    t.msg('ねむい');
+    await vi.advanceTimersByTimeAsync(5000); // read 1.4 s, typed 1.7 s
+    expect(t.s.sent).toEqual(['DM: わたしも。']);
+    await vi.advanceTimersByTimeAsync(30_000); // short = 10 s (friends: x1; no jitter at 0.5)
+    expect(t.s.sent).toEqual(['DM: わたしも。', 'DM: もう寝た？']);
+    const judge = t.seen.find((r) => r.system[0]!.text.startsWith('もう1通'))!;
+    expect(judge.messages[0]!.text).toBe('相手: ねむい\nわたし: わたしも。\n（10秒返事がない。）');
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(t.s.sent).toHaveLength(2);
+    await t.k.stop();
+  });
+
+  it('a low score: no second message, and the typing owner restarts the wait', async () => {
+    const t = setup({ ねむ: '⟦react neutral short⟧\nわたしも。' }, { score: '10' });
+    await t.k.start();
+    t.msg('ねむい');
+    await vi.advanceTimersByTimeAsync(13_000); // sent at about 3.1 s; the wait ends at about 13.1 s
+    t.k.bus.emit('text.typing', { place: DM });
+    await vi.advanceTimersByTimeAsync(9000);
+    expect(t.seen.filter((r) => r.system[0]!.text.startsWith('もう1通'))).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(t.seen.filter((r) => r.system[0]!.text.startsWith('もう1通'))).toHaveLength(1);
+    expect(t.s.sent).toEqual(['DM: わたしも。']);
+    await t.k.stop();
+  });
+
+  it('pace helpers', () => {
+    expect(typicalDelay([])).toBeNull();
+    expect(typicalDelay([30, 10, 20])).toBe(20);
+    expect(typingMs('あ'.repeat(200), () => 0)).toBe(15_000);
+  });
+});

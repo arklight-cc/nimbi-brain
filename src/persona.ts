@@ -116,6 +116,26 @@ export const personaSchema = z
       })
       .strict()
       .optional(),
+    /** Talking in text (DMs, channels). The judge for one more message is follow-judge.md. Needed by the text conversation. */
+    text: z
+      .object({
+        dmNote: z.string(),
+        /** {where}: the channel name. */
+        channelNote: z.string(),
+        reactionNote: z.string(),
+        /** The owner may be inviting her to a call, and is in one / is not. */
+        callIn: z.string(),
+        callOut: z.string(),
+        /** A message that was only her name. */
+        called: z.string(),
+        /** {sec}: how long no answer. */
+        followNote: z.string(),
+        /** {sec}, {usual}: followUsual when their usual pace is known. */
+        followHint: z.string(),
+        followUsual: z.string(),
+      })
+      .strict()
+      .optional(),
     /** Short texts the dialogue puts into the conversation. */
     dialogue: z
       .object({

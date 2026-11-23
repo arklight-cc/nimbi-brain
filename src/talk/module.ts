@@ -64,6 +64,13 @@ export interface TalkService {
   forget(): void;
   addContext(source: ContextSource): void;
   addProactiveContext(source: ProactiveSource): void;
+  /** What goes with a reply in text (the voice's laughter note is dropped). */
+  textContext(said: string): Promise<ReplyContext | undefined>;
+  proactiveContext(kind: ProactiveKind): Promise<ReplyContext | undefined>;
+  /** Text said in a call: answered aloud (the chat command, a DM while in the call). */
+  chat(text: string): void;
+  /** The one conversation, shared by voice and text. */
+  readonly dialogue: Dialogue;
   /** The conversation the model sees now (oldest first). */
   readonly lines: readonly { role: 'user' | 'assistant'; text: string }[];
   /** How long she must be talked over before she stops, in the current mood (ms). */
@@ -74,8 +81,8 @@ declare module '@arklight/nimbi-kernel' {
   interface NimbiEvents {
     /** The owner finished an utterance and it was judged. duringSpeech: said while she talked. */
     'brain.heard': { kind: HeardKind; text: string; durationMs: number; duringSpeech: boolean; laughed: boolean; via: 'voice' | 'text' };
-    /** A reply (or speaking first) was said and recorded. */
-    'brain.said': { said: string; proactive: boolean; move?: string; mood?: string; wait?: string; act?: string };
+    /** A reply (or speaking first) was said and recorded. via: aloud, or in text (DMs, channels). */
+    'brain.said': { said: string; proactive: boolean; move?: string; mood?: string; wait?: string; act?: string; via: 'voice' | 'text' };
   }
   interface NimbiServices {
     talk: TalkService;
@@ -157,7 +164,7 @@ export class TalkModule implements NimbiModule {
           dialogue.push({ role: 'user', text: persona.dialogue.laughed });
         }
         const h = e.header;
-        bus.emit('brain.said', { said: e.said, proactive: e.proactive, move: h?.move, mood: h?.mood, wait: h?.wait, act: h?.act });
+        bus.emit('brain.said', { said: e.said, proactive: e.proactive, move: h?.move, mood: h?.mood, wait: h?.wait, act: h?.act, via: 'voice' });
       },
       now,
     });
@@ -310,6 +317,12 @@ export class TalkModule implements NimbiModule {
       done(ignored ? 'dropped' : kind, text, h.durationMs, u.duringSpeech, laugh);
     });
 
+    const chat = (text: string) => {
+      say(`owner (text) "${text}"`);
+      tone.note = '';
+      bus.emit('brain.heard', { kind: 'turn', text, durationMs: 0, duringSpeech: false, laughed: false, via: 'text' });
+      talker.hear(text);
+    };
     const service: TalkService = {
       get busy() {
         return talker.busy;
@@ -324,6 +337,13 @@ export class TalkModule implements NimbiModule {
       addProactiveContext: (s) => {
         proactiveSources.push(s);
       },
+      textContext: (said) => {
+        tone.note = '';
+        return context(said);
+      },
+      proactiveContext,
+      chat: (text) => chat(text),
+      dialogue,
       get lines() {
         return dialogue.lines.map((u) => ({ role: u.role, text: u.text }));
       },
@@ -357,10 +377,7 @@ export class TalkModule implements NimbiModule {
       run: ({ args }) => {
         const text = args.join(' ').trim();
         if (!text) throw new Error('wants something to say');
-        say(`owner (text) "${text}"`);
-        tone.note = '';
-        bus.emit('brain.heard', { kind: 'turn', text, durationMs: 0, duringSpeech: false, laughed: false, via: 'text' });
-        talker.hear(text);
+        chat(text);
       },
     });
   }

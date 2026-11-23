@@ -64,6 +64,8 @@ export const langSchema = z.object({
       smallTalk: regex,
       /** Marks not counted as content (a character class). */
       smallTalkStrip: regex,
+      /** Words that may be an invitation to a call (case ignored). */
+      callRequest: regex.optional(),
     })
     .strict()
     .optional(),

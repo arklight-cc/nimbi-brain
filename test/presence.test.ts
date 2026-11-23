@@ -117,10 +117,10 @@ describe('presence', () => {
     const note = async () => (await p.contexts[0]!('x'))?.note;
     p.heard('じゃあおやすみ');
     expect(await note()).toBe('お別れなら bye と書く。');
-    p.k.bus.emit('brain.said', { said: 'えー、もう？', proactive: false }); // she held them back
+    p.k.bus.emit('brain.said', { said: 'えー、もう？', proactive: false, via: 'voice' }); // she held them back
     p.heard('いや、ほんとに寝る');
     expect(await note()).toBe('お別れなら bye と書く。'); // one more
-    p.k.bus.emit('brain.said', { said: 'しょうがないな、またね', proactive: false, act: 'bye' });
+    p.k.bus.emit('brain.said', { said: 'しょうがないな、またね', proactive: false, act: 'bye', via: 'voice' });
     await vi.advanceTimersByTimeAsync(1500);
     expect(p.s.channel).toBeNull();
     expect(p.ended).toEqual(['goodbye']);

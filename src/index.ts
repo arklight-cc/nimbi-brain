@@ -11,6 +11,7 @@ export * from './persona.ts';
 export * from './personaModule.ts';
 export * from './presence.ts';
 export * from './text.ts';
+export * from './textTalk.ts';
 export * from './talk/words.ts';
 export * from './talk/judge.ts';
 export * from './talk/talker.ts';

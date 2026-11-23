@@ -56,7 +56,7 @@ function setup(config: Record<string, unknown> = {}, o: { score?: string; random
     provider('speech', { get playing() { return state.playing; } }),
     provider('voice', { get channelId() { return state.channel; }, ownerChannel: () => state.owner }),
   );
-  const said = (wait?: string) => k.bus.emit('brain.said', { said: 'x', proactive: false, wait });
+  const said = (wait?: string) => k.bus.emit('brain.said', { said: 'x', proactive: false, wait, via: 'voice' });
   const heard = (kind: 'turn' | 'backchannel' | 'dropped', text = '', via: 'voice' | 'text' = 'voice', laughed = false) =>
     k.bus.emit('brain.heard', { kind, text, durationMs: 500, duringSpeech: false, laughed, via });
   return { k, state, seen, said, heard, contexts, proactive, logs: () => k.logs.recent().map((r) => r.msg) };

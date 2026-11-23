@@ -41,17 +41,21 @@ export function proactiveStyle(t: InitiativeText, weak: boolean, rnd: () => numb
   return { text: s.text, note: fill(t.styleNote, { style: s.text }), useTopics: s.topics };
 }
 
-/** How natural speaking first is now (0 to 100), by the judge; null when the answer has no number. */
+/**
+ * How natural it is to speak now (0 to 100), by a judge in the persona: speak-judge (speaking first in a call)
+ * or follow-judge (one more message in text). null when the answer has no number.
+ */
 export async function speakScore(
   llm: Pick<LlmProvider, 'stream'>,
   persona: Persona,
   lines: readonly { role: 'user' | 'assistant'; text: string }[],
   hint: string,
   signal?: AbortSignal,
+  judgeName: 'speak-judge' | 'follow-judge' = 'speak-judge',
 ): Promise<number | null> {
   const t = persona.initiative!;
-  const judge = persona.texts['speak-judge'];
-  if (judge === undefined) throw new Error('the persona has no speak-judge.md');
+  const judge = persona.texts[judgeName];
+  if (judge === undefined) throw new Error(`the persona has no ${judgeName}.md`);
   const text =
     lines
       .slice(-8)
@@ -196,6 +200,7 @@ export class InitiativeModule implements NimbiModule {
     talk.addContext(() => (weakNow() ? { note: text.weakNote } : undefined));
 
     ctx.bus.on('brain.said', (e) => {
+      if (e.via !== 'voice') return; // text has its own follow-up
       pro.wait = e.wait;
       schedule();
     });

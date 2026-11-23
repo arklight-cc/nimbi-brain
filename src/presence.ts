@@ -220,7 +220,7 @@ export class PresenceModule implements NimbiModule {
     });
     ctx.bus.on('brain.said', (e) => {
       // she said goodbye: leave after a moment (not if they start talking in between)
-      if (e.act === 'bye' && st.byeTurns > 0 && joined() !== null && !e.proactive) {
+      if (e.via === 'voice' && e.act === 'bye' && st.byeTurns > 0 && joined() !== null && !e.proactive) {
         st.byeTurns = 0;
         cancelBye();
         log('  she said goodbye, so she leaves the call');
