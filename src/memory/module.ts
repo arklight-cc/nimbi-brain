@@ -6,12 +6,16 @@
  */
 import { join } from 'node:path';
 import { parseSection, z, type EmbedService, type ModuleContext, type NimbiModule } from '@arklight/nimbi-kernel';
+import { speakers } from '../dialogue/dialogue.ts';
 import { personaTraits } from '../dialogue/prompt.ts';
+import { assessPendingCloseness, closenessBlock, stageIndexOf } from './closeness.ts';
+import { buildDiary, diaryBlock } from './diary.ts';
 import { extractPending, memoryWords, type ExtractReport, type MemoryWords } from './extract.ts';
 import { ConversationLog, type AssistantTurn, type UserTurn } from './log.ts';
 import { organizeMemories } from './organize.ts';
-import { midTermEvents, midTermOverflow } from './recall.ts';
+import { midTermEvents, midTermOverflow, topicNotebook } from './recall.ts';
 import { MemoryStore, type EventRow } from './store.ts';
+import { fill } from '../text.ts';
 import { embeddingModelId, syncVectors } from './vectors.ts';
 
 export const memoryConfigSchema = z
@@ -42,6 +46,11 @@ export const memoryConfigSchema = z
      */
     midChars: z.number().int().positive().default(1500),
     midKeepChars: z.number().int().nonnegative().default(1000),
+    /**
+     * Closeness (2026-11-19): after each call a model looks back and moves the score; the stage's way of talking
+     * goes with replies. Off: she talks as at the third stage (friends).
+     */
+    closeness: z.boolean().default(true),
   })
   .strict();
 export type MemoryConfig = z.output<typeof memoryConfigSchema>;
@@ -69,6 +78,14 @@ export interface MemoryService {
   midTerm(): EventRow[];
   /** The embedding model in use, with its weights (null without embeddings, or before they load). */
   modelId(): Promise<string | null>;
+  /** The diary block for a reply: the last week, and days the question names. */
+  diaryFor(ask: string): string;
+  /** Who she is talking to and how close they are, for the person who said this (the owner when unmarked). */
+  closenessFor(said: string): string | undefined;
+  /** The closeness stage with the owner (0: the most distant). */
+  stageIndex(): number;
+  /** Topic candidates not offered yet in this run (empty when none). */
+  topics(): string;
 }
 
 declare module '@arklight/nimbi-kernel' {
@@ -88,9 +105,11 @@ export class MemoryModule implements NimbiModule {
   private log: ConversationLog | null = null;
   private store: MemoryStore | null = null;
   private readonly now: () => number;
+  private readonly random: () => number;
 
-  constructor(opts: { now?: () => number } = {}) {
+  constructor(opts: { now?: () => number; random?: () => number } = {}) {
     this.now = opts.now ?? Date.now;
+    this.random = opts.random ?? Math.random;
   }
 
   async start(ctx: ModuleContext): Promise<void> {
@@ -151,6 +170,9 @@ export class MemoryModule implements NimbiModule {
     };
     let pendingUserId: number | undefined;
     let tick = () => {};
+    const speakerOf = speakers(lang).of;
+    /** Topic candidates already offered (not offered again). */
+    const usedTopics = new Set<string>();
 
     const self = this;
     const service: MemoryService = {
@@ -191,6 +213,36 @@ export class MemoryModule implements NimbiModule {
         return sid && self.store ? midTermEvents(self.store, sid, oldestRawId()) : [];
       },
       modelId,
+      diaryFor: (ask) => (self.store && words ? diaryBlock(words, self.store.diary(), now(), ask) : ''),
+      closenessFor: (said) => {
+        if (!words) return undefined;
+        const c = words.m.closeness;
+        // a line marked with a name is that person's ([Claude]...); unmarked lines are the owner's
+        const name = speakerOf(said.split('\n').at(-1) ?? '');
+        if (!cfg.closeness || !self.log || !self.store) {
+          const who = name ?? settings.userName;
+          return who ? fill(c.partner, { name: who }) : c.partnerUnknown;
+        }
+        const id = name ?? cfg.ownerId;
+        // first meeting, or how many days: by when they last spoke before this call (no memory at all: first meeting; 2026-11-19)
+        const sid = service.currentSession() ?? self.log.sessionId;
+        const start = sid ? (self.log.turnsAfter(sid, 0)[0]?.started_at ?? now()) : now();
+        const last = self.log.lastSpokeBefore(id, start, id === cfg.ownerId);
+        const row = self.store.relationship(id);
+        return closenessBlock(words, row, name ?? settings.userName, { firstMeeting: last === null && !row, daysSinceLast: last === null ? undefined : (start - last) / 86_400_000 });
+      },
+      stageIndex: () => {
+        const stages = words?.m.closeness.stages ?? [];
+        if (!cfg.closeness || !self.store || !stages.length) return 2;
+        return stageIndexOf(stages, self.store.relationship(cfg.ownerId)?.score ?? 0);
+      },
+      topics: () => {
+        if (!self.store || !words) return '';
+        const t = topicNotebook(words, self.store, { now: now(), exclude: usedTopics, random: this.random });
+        for (const id of t.ids) usedTopics.add(id);
+        if (t.ids.length) out.info(`  offering topic candidates (${t.ids.length})`);
+        return t.text;
+      },
     };
     ctx.services.provide('memory', service);
 
@@ -263,6 +315,34 @@ export class MemoryModule implements NimbiModule {
         }
         // vectors for new events, ended calls organized, the mid-term's overflow into long-term memory (no model call when nothing to do)
         if (all || added || overflow().length > 0) await fillVectors();
+        // the diary: ended calls' days, made again from that day's raw conversation (no model call without new lines)
+        if (all && !signal.aborted) {
+          try {
+            const r = await buildDiary(w, llm, log, store, { exclude: service.currentSession(), signal, now: now() });
+            for (const b of r.built) out.info(`wrote the diary (${b.day}, from ${b.chars} characters): ${b.text}`);
+          } catch (e) {
+            if (!signal.aborted) out.warn(`cannot write the diary (trying again later): ${e instanceof Error ? e.message : String(e)}`);
+          }
+        }
+        // closeness: ended calls, looked back on per person who spoke (2026-11-19)
+        if (all && cfg.closeness && !signal.aborted) {
+          try {
+            const rs = await assessPendingCloseness(w, llm, log, store, {
+              ownerId: cfg.ownerId,
+              ownerName: settings.userName,
+              character: personaTraits(persona, settings),
+              exclude: service.currentSession(),
+              signal,
+              now: now(),
+            });
+            for (const r of rs) {
+              const who = r.personId === cfg.ownerId ? 'the owner' : r.personId;
+              out.info(`closeness (${who}): ${r.change === 'closer' ? 'closer' : r.change === 'cooler' ? 'cooler' : 'the same'} ${Math.round(r.before)} -> ${Math.round(r.score)} (${r.stage}). ${r.reason}`);
+            }
+          } catch (e) {
+            if (!signal.aborted) out.warn(`cannot look back on closeness (trying again later): ${e instanceof Error ? e.message : String(e)}`);
+          }
+        }
       };
       // at start: what an earlier run left (stopped before extracting or organizing, ...)
       {

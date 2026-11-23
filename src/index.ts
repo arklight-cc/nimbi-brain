@@ -26,3 +26,6 @@ export * from './memory/recall.ts';
 export * from './memory/recallModule.ts';
 export * from './memory/search.ts';
 export * from './memory/vectors.ts';
+export * from './memory/closeness.ts';
+export * from './memory/diary.ts';
+export * from './memory/self.ts';

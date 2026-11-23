@@ -1,10 +1,12 @@
 /**
- * Recalling before a reply, and before speaking first: the mid-term (this call's earlier part, as events) and the
- * long-term memory that fits what was said. Given to the talk through its context sources.
+ * Recalling before a reply, and before speaking first: the mid-term (this call's earlier part, as events), the
+ * long-term memory and her own opinions that fit what was said, the diary, and who she is talking to (closeness).
+ * Given to the talk through its context sources.
  */
 import type { EmbedService, ModuleContext, NimbiModule } from '@arklight/nimbi-kernel';
 import { speakers } from '../dialogue/dialogue.ts';
 import { DEFAULT_RECALL, earlierBlock, memoryBlock, memoryItems, newerInCall, searchMemories } from './recall.ts';
+import { pickSelf, selfBlock, selfItems, selfText } from './self.ts';
 import type { EventRow } from './store.ts';
 
 /** When embedding the question takes longer than this, the reply goes without long-term memory (never later). */
@@ -33,9 +35,28 @@ export class RecallModule implements NimbiModule {
     const now = this.now;
     const strip = speakers(lang).strip;
 
-    /** Long-term memory for a text: the block, and what was found (for the log). */
-    const searchLong = async (text: string, mid: EventRow[]): Promise<{ memory: string; found: string }> => {
-      if (!embed) return { memory: '', found: 'no embeddings' };
+    // her opinions' vectors (made once per text; 2026-11-22)
+    const selfVecs = new Map<string, Float32Array>();
+    /** Her earlier opinions that fit. exclude: headings already brought up when speaking first in this run. */
+    const searchSelf = async (qv: Float32Array, text: string, exclude?: Set<string>): Promise<{ block: string; keys: string[] }> => {
+      const items = selfItems(store);
+      if (!items.length || !embed) return { block: '', keys: [] };
+      const missing = items.map(selfText).filter((t) => !selfVecs.has(t));
+      if (missing.length) (await embed.embed(missing, 'doc')).forEach((v, i) => selfVecs.set(missing[i]!, v));
+      const picked = pickSelf(
+        w,
+        items,
+        items.map((s) => selfVecs.get(selfText(s))),
+        qv,
+        text,
+        { exclude },
+      );
+      return { block: selfBlock(w, picked), keys: picked.map((s) => s.key) };
+    };
+
+    /** Long-term memory and her opinions for a text: the block, what was found (for the log), and the opinions used. */
+    const searchLong = async (text: string, mid: EventRow[], selfExclude?: Set<string>): Promise<{ memory: string; found: string; selfKeys: string[] }> => {
+      if (!embed) return { memory: '', found: 'no embeddings', selfKeys: [] };
       const timeout = new Promise<null>((r) => {
         const t = setTimeout(() => r(null), RECALL_WAIT_MS);
         t.unref?.();
@@ -49,7 +70,7 @@ export class RecallModule implements NimbiModule {
         })().catch(() => null),
         timeout,
       ]);
-      if (!got) return { memory: '', found: `no embedding within ${RECALL_WAIT_MS} ms, so no long-term memory` };
+      if (!got) return { memory: '', found: `no embedding within ${RECALL_WAIT_MS} ms, so no long-term memory`, selfKeys: [] };
       const r = searchMemories(w, memoryItems(store, got.id), got.qv, text, now(), DEFAULT_RECALL);
       // the memory's sequel in this call's mid-term goes before it, as the newer one (a plan that changed)
       const newer = newerInCall(
@@ -62,10 +83,21 @@ export class RecallModule implements NimbiModule {
         ),
         DEFAULT_RECALL.absMin,
       );
-      const block = memoryBlock(w, r, { diary: store.diary().length > 0, newer, owner: settings.userName });
+      let block = memoryBlock(w, r, { diary: store.diary().length > 0, newer, owner: settings.userName });
       let found = { none: 'none', ambiguous: `unclear (${r.top.map((t) => t.item.memory.kind).join(', ')})`, confident: `"${r.top[0]?.item.memory.kind}"` }[r.verdict];
       if (newer.length) found += ` and ${newer.length} newer from this call`;
-      return { memory: block, found };
+      let selfKeys: string[] = [];
+      try {
+        const own = await searchSelf(got.qv, text, selfExclude);
+        if (own.block) {
+          block = [block, own.block].filter(Boolean).join('\n\n');
+          found += `, her opinions "${own.keys.join('", "')}"`;
+          selfKeys = own.keys;
+        }
+      } catch (e) {
+        found += `, her opinions not searched (${e instanceof Error ? e.message : String(e)})`;
+      }
+      return { memory: block, found, selfKeys };
     };
 
     talk.addContext(async (said) => {
@@ -75,12 +107,15 @@ export class RecallModule implements NimbiModule {
       const mid = memory.midTerm();
       const { memory: block, found } = await searchLong(text, mid);
       log(`  recalled: long-term ${found}, mid-term ${mid.length} events (${Math.round(performance.now() - t0)} ms)`);
-      return { earlier: earlierBlock(w, mid) || undefined, memory: block || undefined, memoryAt: 'system' };
+      // the diary: the last week, and days the question names
+      return { earlier: earlierBlock(w, mid) || undefined, memory: block || undefined, memoryAt: 'system', diary: memory.diaryFor(text) || undefined, relation: memory.closenessFor(said) };
     });
 
-    // speaking first: the mid-term, and long-term memory searched with the last four lines
+    // her opinions already brought up when speaking first in this run (the same one again and again is boring)
+    const usedSelf = new Set<string>();
+    // speaking first: the mid-term, the diary, and long-term memory searched with the last four lines
     // (2026-11-20, the owner: what she brought up was ordinary and used no long-term memory)
-    talk.addProactiveContext(async () => {
+    talk.addProactiveContext(async (kind) => {
       const mid = memory.midTerm();
       const recent = talk.lines
         .slice(-4)
@@ -90,11 +125,14 @@ export class RecallModule implements NimbiModule {
       let block = '';
       if (memory.settings.recall && recent) {
         const t0 = performance.now();
-        const r = await searchLong(recent, mid);
+        const r = await searchLong(recent, mid, usedSelf);
+        for (const k of r.selfKeys) usedSelf.add(k);
         block = r.memory;
         log(`  recalled before speaking first, by the last lines: long-term ${r.found} (${Math.round(performance.now() - t0)} ms)`);
       }
-      return { earlier: earlierBlock(w, mid) || undefined, memory: block || undefined, memoryAt: 'system' };
+      // greeting: with the owner; otherwise with whoever spoke last
+      const lastSaid = kind === 'greet' || kind === 'arrive' ? '' : (talk.lines.filter((l) => l.role === 'user').at(-1)?.text ?? '');
+      return { earlier: earlierBlock(w, mid) || undefined, memory: block || undefined, memoryAt: 'system', diary: memory.diaryFor('') || undefined, relation: memory.closenessFor(lastSaid) };
     });
   }
 

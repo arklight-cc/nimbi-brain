@@ -35,9 +35,10 @@ const drain = async (it: AsyncIterable<ReplyEvent>) => {
 };
 
 describe('the persona prompt', () => {
-  it('fills the name, the partner, the traits and the header words', () => {
+  it('fills the name, the traits and the header words (who she talks to is in the closeness block)', () => {
     const p = personaPrompt(persona, { ...base, userName: 'ぬし' });
-    expect(p).toContain('テスト用のキャラ。名前は「テスト」。\n相手は「ぬし」。');
+    expect(p).toContain('テスト用のキャラ。名前は「テスト」。');
+    expect(p).not.toContain('ぬし');
     expect(p).toContain('- 明るい。');
     expect(p).toContain('move: react（ふつう） tease（からかう） spar（） deflate（） celebrate（）');
     expect(p).toContain('mood: neutral smug happy');

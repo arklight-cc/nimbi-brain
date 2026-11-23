@@ -81,7 +81,7 @@ export class InitiativeModule implements NimbiModule {
   readonly configSection = 'initiative';
   readonly provides = [];
   readonly needs = ['persona', 'talk', 'hearing', 'speech', 'llm'];
-  readonly wants = ['voice'];
+  readonly wants = ['voice', 'memory'];
   private timer: ReturnType<typeof setTimeout> | null = null;
   private readonly random: () => number;
 
@@ -189,15 +189,19 @@ export class InitiativeModule implements NimbiModule {
       log(`  speaking first (quiet ${Math.round(waited)} s; wait ${pro.wait ?? 'normal'}; ${why}${weakNow() ? '; thin answers' : ''})`);
     };
 
+    /** Topic candidates from memory (empty without it). */
+    const topics = () => (ctx.services.has('memory') ? ctx.services.get('memory').topics() : '') || undefined;
     // what goes with speaking first: how to speak this time, and whether the answers have been thin
     talk.addProactiveContext((kind) => {
+      // a greeting: about half the time with topic candidates, so a word can follow it (called in: none, there is a reason already)
+      if (kind === 'greet') return rnd() < 0.5 ? { topics: topics() } : undefined;
       if (kind !== 'silence') return undefined;
       const style = proactiveStyle(text, weakNow(), rnd);
       log(`  how she speaks first: ${style.text}`);
-      return { note: `${weakNow() ? text.weakNote : ''}${style.note}` };
+      return { note: `${weakNow() ? text.weakNote : ''}${style.note}`, topics: style.useTopics ? topics() : undefined };
     });
-    // and with a reply: whether the answers have been thin
-    talk.addContext(() => (weakNow() ? { note: text.weakNote } : undefined));
+    // and with a reply: whether the answers have been thin, and then topic candidates, to change the subject (2026-11-19)
+    talk.addContext(() => (weakNow() ? { note: text.weakNote, topics: topics() } : undefined));
 
     ctx.bus.on('brain.said', (e) => {
       if (e.via !== 'voice') return; // text has its own follow-up

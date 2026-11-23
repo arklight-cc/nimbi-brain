@@ -97,6 +97,11 @@ kindStrip = [['(について|に関する|に関して)?の?(話題|話|会話|�
 # list separator in what memory writes
 listSep = "、"
 
+# a date asked about in a question (group 1 the month, group 2 the day): that day's diary goes with the reply
+askedDate = '(\d{1,2})月(\d{1,2})日'
+# splits the heading of one of her opinions into words; one found in what was said makes the opinion fit
+keySplit = '[と・、の\s/]+'
+
 # When a question asks about: each a regular expression, checked in this order. month: a month number in group 1
 [memory.periods]
 twoDaysAgo = 'おととい|一昨日'

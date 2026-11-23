@@ -26,7 +26,6 @@ export function personaPrompt(p: Persona, s: PromptSettings, o: { proactive?: bo
   const parts = [
     fill(textOf(p, 'prompt'), {
       nameLine: s.name ? fill(pr.named, { name: s.name }) : pr.unnamed,
-      partnerLine: s.userName ? fill(pr.partner, { userName: s.userName }) : pr.partnerUnknown,
       traits: textOf(p, 'traits'),
       moves,
       moods: p.header.moods.join(' '),

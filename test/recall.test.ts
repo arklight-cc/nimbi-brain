@@ -57,6 +57,8 @@ function setup(o: { extraction: (ids: number[]) => unknown; lines?: { id?: numbe
           if (req.schemaName === 'activity_kind') return { kind: req.messages[0]!.text.split('\n').at(-1) };
           if (req.schemaName === 'same_story') return { same: 1, reason: 'つづき' };
           if (req.schemaName === 'merged_memory') return { topic: 'まとめ', text: '歯医者は来週。前は今週だった。' };
+          if (req.schemaName === 'diary_line') return { line: 'ユーザーは歯医者に行った。' };
+          if (req.schemaName === 'relation_change') return { change: 'closer', strength: 2, reason: '一緒に笑った', note: '話しやすくなってきた' };
           return {};
         },
         listModels: async () => [],
@@ -112,7 +114,10 @@ describe('recalling', () => {
     expect(c?.memory).toContain('## 思い出した記録（最初の文が、いまの状態。そのあとは古い順の経緯）\n11月24日: 今日、ユーザーは歯医者の話をした。');
     expect(c?.earlier).toBeUndefined();
     const none = await m.sources[0]!('きょうは雨');
-    expect(none?.memory).toBe('## 思い出した記録\nなし。この話に当たる記録は見つからなかった。\n- 覚えていないことを、覚えているように話さない。会話の中に出てこないことは、知らないと言う。');
+    // nothing found; there is a diary now, so what it says still counts
+    expect(none?.memory).toBe(
+      '## 思い出した記録\nなし。この話に当たる記録は見つからなかった。\n- 記録が見つからなくても、日記に書いてあることは覚えていることとして話す。日付で聞かれた（昨日・おととい・〇曜日・〇月〇日・今週）なら、特に日記を見て答える。\n- 日記にも会話にも出てこないことは、覚えているように話さない。知らないと言う。',
+    );
     expect(m.logs().some((l) => l === 'organized memory (0 into a story, 2 new stories, new kinds 歯医者, 料理, merged again: 歯医者, 料理)')).toBe(true);
     await m.k.stop();
   });
@@ -144,6 +149,43 @@ describe('recalling', () => {
     const p = await m.proactive[0]!('silence');
     expect(p?.earlier).toBe(c?.earlier);
     expect(p?.memory).toContain('思い出した記録');
+    await m.k.stop();
+  });
+
+  it('with a reply: the diary, who she talks to and how close, her own opinions; topics for speaking first', async () => {
+    const m = setup({
+      extraction: () => ({
+        events: [event('歯医者', 1, 2, { open: true, openNote: '来週また行く' })],
+        facts: [],
+        characterFacts: [{ key: '猫', short: '猫は世界の支配者', body: '', turn: 2 }],
+        closed: [],
+        skipped: [],
+      }),
+    });
+    await m.k.start();
+    await say(m, [
+      ['owner', '歯医者いってきたんだよね、けっこう痛かったけど、ちゃんと最後までがまんしたよ。来週もまた行くんだ。そのあとは猫にごはんをあげて、ゆっくりするつもり'],
+      ['her', 'えらいね。猫は世界の支配者だから、猫に聞いてみたら'],
+    ]);
+    const mem = m.memory();
+    // before any call ended: she has not met them before
+    expect((await m.sources[0]!('ねえ'))?.relation).toBe(
+      '## 話し相手との関係（いまの段階: 様子見）\n- 話し相手は、この通話の相手（ユーザー）。\n- ' +
+        'まだ打ち解けていない。人見知りで、少しよそよそしい（相手の名前をあまり呼ばない・自分の話を深くしない）。でも生意気さ・言い返し・自分の意見はふつうに出す。人格をけなす悪口や、相手の失敗を本気でばかにすることはまだしない。気づかいの決まり文句も言わない。相手のことを知ろうとして、ときどき質問する。' +
+        '\n- この人とは、今回が初めての通話（前に話した記憶はない）。はじめましての相手として話す。\n- この段階の話し方は、性格の指示より優先する。',
+    );
+    m.k.bus.emit('brain.call-ended', { why: 'goodbye', reason: 'goodbye' });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mem.store!.diary().map((d) => [d.day, d.text])).toEqual([['2026-11-24', 'ユーザーは歯医者に行った。']]);
+    expect(mem.store!.relationship('owner')?.score).toBe(6);
+    expect(mem.stageIndex()).toBe(0);
+    const c = await m.sources[0]!('猫ってかわいいよね');
+    expect(c?.diary).toContain('- 11月24日（火）・今日、前の通話: ユーザーは歯医者に行った。');
+    expect(c?.relation).toContain('- わたしから見た関係: 話しやすくなってきた');
+    expect(c?.memory).toContain('## 前に自分が言ったこと（自分の意見・好み）\n- 猫: 猫は世界の支配者');
+    // topics: the story going on, offered once
+    expect(mem.topics()).toBe('## 話題の候補（自分から話すときや、話題を変えるときに使ってよい。全部は言わない）\n- 11月24日に話した、続いている話: 歯医者（来週また行く）');
+    expect(mem.topics()).toBe('');
     await m.k.stop();
   });
 });

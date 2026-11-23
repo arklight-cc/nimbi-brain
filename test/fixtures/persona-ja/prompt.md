@@ -1,5 +1,4 @@
 テスト用のキャラ。{nameLine}
-{partnerLine}
 
 ## 性格
 {traits}

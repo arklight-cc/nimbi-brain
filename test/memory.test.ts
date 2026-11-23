@@ -144,7 +144,7 @@ describe('the conversation log', () => {
     m.k.bus.emit('brain.call-ended', { why: 'goodbye', reason: 'goodbye' });
     await vi.advanceTimersByTimeAsync(0);
     // the date the owner said was lost from the event: asked again once, then added to the details
-    expect(m.asked).toHaveLength(2);
+    expect(m.asked.map((r) => r.schemaName)).toEqual(['memory_extraction', 'memory_extraction', 'diary_line']); // and the day's diary
     expect(m.asked[0]!.messages[0]!.text).toContain('[3] 22:00 ユーザー: 来週の月曜に歯医者いくんだよね');
     expect(m.asked[1]!.messages[0]!.text).toContain('直すこと:\n- 「歯医者」: 日付「来週の月曜」がない');
     const store = mem.store!;

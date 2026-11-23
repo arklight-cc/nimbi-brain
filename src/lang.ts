@@ -104,6 +104,10 @@ export const langSchema = z.object({
       kindStrip: z.array(z.tuple([regex, z.string()])).default([]),
       /** List separator in what memory writes. */
       listSep: z.string(),
+      /** A date asked about in a question: group 1 the month, group 2 the day. */
+      askedDate: regex.optional(),
+      /** Splits the heading of one of her opinions into words. */
+      keySplit: regex,
       /** When a question asks about, checked in this order. month: a month number in group 1. */
       periods: z
         .object({

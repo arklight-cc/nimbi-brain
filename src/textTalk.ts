@@ -113,7 +113,8 @@ export class TextTalkModule implements NimbiModule {
     const rnd = this.random;
     const log = (m: string) => ctx.log.info(m);
     /** Closeness stage (0 wary .. 3 family). Friends until closeness (memory) is ported. */
-    const stageIndex = () => 2;
+    /** How close she is to the owner (0: the most distant). Without memory: the third stage (friends). */
+    const stageIndex = () => memory()?.stageIndex() ?? 2;
 
     const later = (f: () => void, ms: number) => {
       const h = setTimeout(() => {

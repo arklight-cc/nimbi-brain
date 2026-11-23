@@ -76,8 +76,6 @@ export const personaSchema = z
       .object({
         named: z.string(),
         unnamed: z.string(),
-        partner: z.string(),
-        partnerUnknown: z.string(),
         moveItem: z.string().default('{move} ({desc})'),
         /** Moves offered only when staying quiet is on. */
         throughMoves: z.array(word).default([]),
@@ -223,6 +221,57 @@ export const personaSchema = z
             lineFeeling: z.string(),
           })
           .strict(),
+        /** The diary (diary.md). */
+        diary: z
+          .object({
+            /** {day} {record}. */
+            request: z.string(),
+            /** {list} {name}. */
+            others: z.string(),
+            /** {from}. */
+            title: z.string(),
+            /** {day} {ago} {text}. */
+            line: z.string(),
+            noCalls: z.string(),
+            notCalled: z.string(),
+            /** {title}. */
+            asked: z.string(),
+            askedDays: z.string(),
+            /** {month}. */
+            lastMonth: z.string(),
+            today: z.string(),
+            yesterday: z.string(),
+            twoDaysAgo: z.string(),
+            /** {n}. */
+            daysAgo: z.string(),
+            rules: z.string(),
+          })
+          .strict(),
+        /** Closeness (closeness.md) and how she talks at each stage. */
+        closeness: z
+          .object({
+            /** {name} {stage}. */
+            title: z.string(),
+            nameUnknown: z.string(),
+            /** {name}. */
+            partner: z.string(),
+            partnerUnknown: z.string(),
+            firstMeeting: z.string(),
+            /** {days}. */
+            daysSince: z.string(),
+            /** {note}. */
+            note: z.string(),
+            priority: z.string(),
+            /** {stage} {note} {name} {record}. */
+            request: z.string(),
+            noNote: z.string(),
+            stages: z.array(z.object({ name: z.string().min(1), min: z.number().min(0).max(100), rule: z.string() }).strict()).min(1),
+          })
+          .strict(),
+        /** Her own opinions said before. */
+        self: z.object({ title: z.string(), item: z.string(), rule: z.string() }).strict(),
+        /** Topic candidates. */
+        topics: z.object({ title: z.string(), open: z.string(), openNote: z.string(), quiet: z.string() }).strict(),
       })
       .strict()
       .optional(),

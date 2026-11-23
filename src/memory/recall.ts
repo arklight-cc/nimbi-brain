@@ -144,3 +144,50 @@ export function midTermOverflow(w: MemoryWords, events: EventRow[], midChars: nu
   }
   return out;
 }
+
+/**
+ * Topic candidates (2026-11-19, speaking first): given when she speaks first, and when the owner's answers are thin.
+ * - Stories still going on (plans, promises, things being tried), in a new order each time
+ * - One topic not talked about for a while (a kind whose last event is older than quietDays)
+ * exclude: ids already offered in this run (so the same thing is not asked again and again).
+ */
+export function topicNotebook(
+  w: MemoryWords,
+  store: MemoryStore,
+  o: { now: number; exclude?: Set<string>; limit?: number; quietDays?: number; random?: () => number },
+): { text: string; ids: string[] } {
+  const t = w.m.topics;
+  const ex = o.exclude ?? new Set<string>();
+  const limit = o.limit ?? 3;
+  const rnd = o.random ?? Math.random;
+  const md = (at: number) => {
+    const d = new Date(at);
+    return fill(w.lang.date.monthDay!, { month: d.getMonth() + 1, day: d.getDate() });
+  };
+  const lines: string[] = [];
+  const ids: string[] = [];
+  // a new order each time (always taking the first, she kept on about the same thing; 2026-11-19)
+  const open = store.events({ openOnly: true, limit: 20 }).filter((e) => !ex.has(e.id));
+  for (let i = open.length - 1; i > 0; i--) {
+    const j = Math.floor(rnd() * (i + 1));
+    [open[i], open[j]] = [open[j]!, open[i]!];
+  }
+  for (const e of open) {
+    if (lines.length >= limit - 1) break;
+    lines.push(fill(t.open, { date: md(e.occurred_at), topic: e.topic, note: e.open_note ? fill(t.openNote, { note: e.open_note }) : '' }));
+    ids.push(e.id);
+  }
+  const quiet = (o.quietDays ?? 14) * 86_400_000;
+  const old = store
+    .memories()
+    .filter((m) => !ex.has(m.kindId))
+    .map((m) => ({ m, latest: Math.max(0, ...store.eventsByIds(m.eventIds).map((e) => e.occurred_at)) }))
+    .filter((x) => x.latest > 0 && o.now - x.latest > quiet)
+    .sort((a, b) => b.latest - a.latest)[0];
+  if (old) {
+    lines.push(fill(t.quiet, { kind: old.m.kind, date: md(old.latest) }));
+    ids.push(old.m.kindId);
+  }
+  if (!lines.length) return { text: '', ids: [] };
+  return { text: [t.title, ...lines].join('\n'), ids };
+}
