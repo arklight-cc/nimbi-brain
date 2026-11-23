@@ -16,3 +16,7 @@ export * from './talk/words.ts';
 export * from './talk/judge.ts';
 export * from './talk/talker.ts';
 export * from './talk/module.ts';
+export * from './memory/log.ts';
+export * from './memory/module.ts';
+export * from './memory/sqlite.ts';
+export * from './memory/store.ts';

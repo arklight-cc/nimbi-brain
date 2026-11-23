@@ -16,7 +16,7 @@ import {
   type SpeechTakeOptions,
 } from '@arklight/nimbi-kernel';
 import { describe, expect, it } from 'vitest';
-import { loadLang, MoodModule, PersonaModule, TalkModule, Words } from '../src/index.ts';
+import { loadLang, MemoryModule, MoodModule, PersonaModule, TalkModule, Words } from '../src/index.ts';
 
 const fixtures = join('test', 'fixtures');
 const flush = async () => {
@@ -80,11 +80,11 @@ function fakeSpeech() {
       for (const t of takes) t.cancelled = true;
     },
   };
-  /** Plays every queued sentence to the end. */
-  const finish = () => {
+  /** Plays queued sentences to the end (all, or only the first n). */
+  const finish = (n = Infinity) => {
     for (const t of takes)
       for (const l of t.lines)
-        if (l.played && !l.done && !t.cancelled) {
+        if (l.played && !l.done && !t.cancelled && n-- > 0) {
           l.done = true;
           t.opts.onLineDone?.();
         }
@@ -133,7 +133,7 @@ function fakeLlm(replies: Record<string, string>, seen: LlmRequest[]): LlmProvid
 
 const provider = (id: string, impl: unknown): NimbiModule => ({ id, provides: [id], needs: [], start: async (ctx) => ctx.services.provide(id as never, impl as never), stop: async () => {} });
 
-async function setup(replies: Record<string, string> = {}, talk: Record<string, unknown> = {}) {
+async function setup(replies: Record<string, string> = {}, talk: Record<string, unknown> = {}, o: { memory?: boolean } = {}) {
   let t = 0;
   const now = () => t;
   const sp = fakeSpeech();
@@ -145,6 +145,7 @@ async function setup(replies: Record<string, string> = {}, talk: Record<string, 
     dataRoot: mkdtempSync(join(tmpdir(), 'talk-')),
   });
   k.add(new PersonaModule(), new MoodModule(), new TalkModule({ now }), provider('speech', sp.speech), provider('hearing', he.hearing), provider('llm', { forRole: () => llm }));
+  if (o.memory) k.add(new MemoryModule());
   await k.start();
   let id = 0;
   /** The owner says something: start, stop, end (quick text; accurate text if different). */
@@ -225,6 +226,30 @@ describe('the voice conversation', () => {
     expect(s.sp.calls).toEqual(['duck -12', 'clear', 'restore']);
     expect(s.logs().some((l) => l.startsWith('[barge-in] stopped: talked over'))).toBe(true);
     expect(s.he.state.watching).toBeNull();
+    await s.k.stop();
+  });
+
+  it('keeps what was heard and what was said in the log, cut off where she was stopped', async () => {
+    const s = await setup({ はなして: '⟦react neutral⟧\nあのね、きのうすごい夢を見たの。それでね、カメが出てきて、なぞなぞを出してきたんだよ。' }, { bargein: { yieldMinMs: 650, yieldMaxMs: 650 } }, { memory: true });
+    await s.utter('うん'); // a backchannel is kept too
+    s.sp.finish();
+    await flush();
+    await s.utter('はなして', { event: 'Laughter' });
+    s.sp.finish(1); // the first sentence was heard
+    s.k.bus.emit('hear.start', { at: s.now() });
+    s.advance(700);
+    s.k.bus.emit('hear.partial', { text: 'ちょっと聞いて私の話', audioMs: 700, ms: 5, at: s.now(), again: false });
+    await flush();
+    const log = s.k.services.get('memory').log!;
+    const rows = log.turns(log.sessionId!);
+    expect(rows.filter((r) => r.role === 'user').map((r) => [r.kind, r.text, r.voice ?? null])).toEqual([
+      ['backchannel', 'うん', null],
+      ['turn', 'はなして', '{"event":"Laughter"}'],
+    ]);
+    const cut = rows.find((r) => r.interrupted)!;
+    expect(cut.text).toBe('あのね、きのうすごい夢を見たの。');
+    const line = s.k.services.get('talk').dialogue.lines.find((l) => l.id === cut.id)!;
+    expect(line.text).toBe(cut.text);
     await s.k.stop();
   });
 

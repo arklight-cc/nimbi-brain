@@ -86,7 +86,7 @@ export class TextTalkModule implements NimbiModule {
   readonly configSection = 'text';
   readonly provides = [];
   readonly needs = ['persona', 'talk', 'text', 'llm'];
-  readonly wants = ['presence', 'voice'];
+  readonly wants = ['presence', 'voice', 'memory'];
   private readonly timers = new Set<ReturnType<typeof setTimeout>>();
   private readonly random: () => number;
 
@@ -106,6 +106,9 @@ export class TextTalkModule implements NimbiModule {
     const llm = ctx.services.get('llm').forRole('dialogue');
     const voice = () => (ctx.services.has('voice') ? ctx.services.get('voice') : null);
     const presence = () => (ctx.services.has('presence') ? ctx.services.get('presence') : null);
+    const memory = () => (ctx.services.has('memory') ? ctx.services.get('memory') : null);
+    /** Keeps what she wrote in the log; its number goes with the conversation line. */
+    const keep = (said: string, h: Header | undefined) => memory()?.said({ text: said, interrupted: false, header: h?.found ? { move: h.move, mood: h.mood } : undefined });
     const dialogue = talk.dialogue;
     const rnd = this.random;
     const log = (m: string) => ctx.log.info(m);
@@ -213,7 +216,7 @@ export class TextTalkModule implements NimbiModule {
         if (!r.text.trim()) return void log(`  was going to send one more in ${label(at.place)}, but did not`);
         if (!(await typeFor(at.place, r.text, ac.signal))) return;
         follow.ac = null;
-        dialogue.record({ user: '', assistant: r.text, cut: false, header: r.header });
+        dialogue.record({ user: '', assistant: r.text, cut: false, header: r.header }, { assistant: keep(r.text, r.header) });
         ctx.bus.emit('brain.said', { said: r.text, proactive: true, move: r.header?.move, mood: r.header?.mood, wait: r.header?.wait, act: r.header?.act, via: 'text' });
         log(`her (${label(at.place)}, one more after ${Math.round(follow.sec)} s without an answer${r.header?.found ? `, ${r.header.move}, ${r.header.mood}` : ''}) "${r.text}"`);
         await send(at.place, r.text);
@@ -234,6 +237,7 @@ export class TextTalkModule implements NimbiModule {
       follow.spokeUp = false;
       follow.at = at;
       log(`owner (${where}) "${said}"`);
+      memory()?.heard({ text: said, kind: 'turn', source: 'text', durationMs: 0 });
       // a new message while she is still typing: both are answered as one
       state.ac?.abort();
       const ac = new AbortController();
@@ -258,7 +262,8 @@ export class TextTalkModule implements NimbiModule {
         if (r.text && !(await typeFor(at.place, r.text, ac.signal))) return;
         state.pending = '';
         state.ac = null;
-        dialogue.record({ user, assistant: r.text, cut: false, header: r.header });
+        const userId = memory()?.takeUserId();
+        dialogue.record({ user, assistant: r.text, cut: false, header: r.header }, { user: userId, assistant: r.text ? keep(r.text, r.header) : undefined });
         ctx.bus.emit('brain.said', { said: r.text, proactive: false, move: r.header?.move, mood: r.header?.mood, wait: r.header?.wait, act: r.header?.act, via: 'text' });
         log(r.text ? `her (${where}${r.header?.found ? `, ${r.header.move}, ${r.header.mood}` : ''}) "${r.text}"` : `her (${where}) (wrote no reply)`);
         if (r.text) {

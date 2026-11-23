@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Kernel, type LlmRequest, type NimbiModule, type TextPlace } from '@arklight/nimbi-kernel';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { Dialogue, loadLang, loadPersona, PersonaModule, readMs, TextTalkModule, typicalDelay, typingMs } from '../src/index.ts';
+import { Dialogue, loadLang, loadPersona, MemoryModule, PersonaModule, readMs, TextTalkModule, typicalDelay, typingMs } from '../src/index.ts';
 
 const fixtures = join('test', 'fixtures');
 const persona = loadPersona(join(fixtures, 'persona-ja'));
@@ -172,6 +172,24 @@ describe('talking in text', () => {
     await vi.advanceTimersByTimeAsync(2000);
     expect(t.seen.filter((r) => r.system[0]!.text.startsWith('もう1通'))).toHaveLength(1);
     expect(t.s.sent).toEqual(['DM: わたしも。']);
+    await t.k.stop();
+  });
+
+  it('keeps both messages in the log; the conversation lines carry their numbers', async () => {
+    const t = setup({}, { config: { follow: false } });
+    t.k.add(new MemoryModule());
+    await t.k.start();
+    t.msg('ねえ');
+    await vi.advanceTimersByTimeAsync(2000);
+    t.msg('きいてる？');
+    await vi.advanceTimersByTimeAsync(20_000);
+    const log = t.k.services.get('memory').log!;
+    expect(log.turns(log.sessionId!).map((r) => [r.id, r.role, r.text])).toEqual([
+      [1, 'user', 'ねえ'],
+      [2, 'user', 'きいてる？'],
+      [3, 'assistant', 'ふーん。'],
+    ]);
+    expect(t.dialogue.lines.map((l) => l.id)).toEqual([1, 3]);
     await t.k.stop();
   });
 

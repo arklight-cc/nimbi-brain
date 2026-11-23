@@ -100,6 +100,7 @@ export class TalkModule implements NimbiModule {
   readonly configSection = 'talk';
   readonly provides = ['talk'];
   readonly needs = ['persona', 'mood', 'llm', 'hearing', 'speech'];
+  readonly wants = ['memory'];
   private readonly now: () => number;
 
   constructor(opts: { now?: () => number } = {}) {
@@ -118,6 +119,7 @@ export class TalkModule implements NimbiModule {
     const now = this.now;
     const b = cfg.bargein;
     const say = (m: string) => log.info(m);
+    const memory = ctx.services.has('memory') ? ctx.services.get('memory') : undefined;
 
     const dialogue = new Dialogue(ctx.services.get('llm').forRole('dialogue'), {
       persona,
@@ -166,6 +168,9 @@ export class TalkModule implements NimbiModule {
         const h = e.header;
         bus.emit('brain.said', { said: e.said, proactive: e.proactive, move: h?.move, mood: h?.mood, wait: h?.wait, act: h?.act, via: 'voice' });
       },
+      // what was said goes into the log, and the reply points back to what it answered
+      onSpoken: (e) => memory?.said({ text: e.text, interrupted: e.interrupted, header: e.header?.found ? { move: e.header.move, mood: e.header.mood } : undefined, startedAt: e.startedAt, endedAt: e.endedAt }),
+      takeUserId: () => memory?.takeUserId(),
       now,
     });
 
@@ -291,6 +296,8 @@ export class TalkModule implements NimbiModule {
       const early = u.early !== null ? (replies && text === u.early ? 'used' : 'missed') : 'none';
       if (u.early !== null && early !== 'used') talker.cancelPrepared();
       const laugh = laughed({ event: h.tags?.event, text });
+      if ((kind === 'turn' || kind === 'backchannel' || kind === 'stop_command') && text.trim())
+        memory?.heard({ text, kind, source: 'voice', durationMs: h.durationMs, voice: { emotion: h.tags?.emotion, event: h.tags?.event } });
       // not a word ("あ" alone): not shown, unless it was clearly loud (laughter with no words still counts below)
       const ignored = kind === 'noise' && (!loudEnough || !text);
       if (!ignored) {
@@ -320,6 +327,7 @@ export class TalkModule implements NimbiModule {
     const chat = (text: string) => {
       say(`owner (text) "${text}"`);
       tone.note = '';
+      memory?.heard({ text, kind: 'turn', source: 'text', durationMs: 0 });
       bus.emit('brain.heard', { kind: 'turn', text, durationMs: 0, duringSpeech: false, laughed: false, via: 'text' });
       talker.hear(text);
     };
