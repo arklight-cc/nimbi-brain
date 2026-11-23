@@ -51,6 +51,8 @@ export const langSchema = z.object({
       weekdays: z.array(z.string()).length(7),
       /** {month} {day} {weekday} {hour} {minute} (minute has two digits). */
       format: z.string(),
+      /** A day with the year: {year} {month} {day} {weekday}. Needed by memory. */
+      day: z.string().optional(),
     })
     .strict(),
   /** The marks around a speaker's name at the start of a line, for people other than the owner: "[Name]hello". */
@@ -66,6 +68,28 @@ export const langSchema = z.object({
       smallTalkStrip: regex,
       /** Words that may be an invitation to a call (case ignored). */
       callRequest: regex.optional(),
+    })
+    .strict()
+    .optional(),
+  /** Reading what goes into memory and checking what the memory model wrote. Needed by memory. */
+  memory: z
+    .object({
+      /** Marks ignored when checking whether a line was said or a name is in a summary (a character class). */
+      strip: regex,
+      /** Words for that day only: a fact with one is a passing state. */
+      todayOnly: regex,
+      /** Words about what is coming: an event with one is still going on. */
+      future: regex,
+      /** Words about the past: a plan with one may have started earlier. */
+      past: regex,
+      /** A summary of something that went well or badly has one of these. */
+      result: regex,
+      /** Every summary says when. */
+      when: regex,
+      /** Ways of writing the same date word, evened out before comparing. */
+      dateSame: z.array(z.tuple([z.string().min(1), z.string()])).default([]),
+      /** Dates of plans the owner said: what must stay in what is remembered ({1} a group, {#1} as a number). */
+      dates: z.array(z.object({ pattern: regex, parts: z.array(z.string().min(1)).min(1) }).strict()).default([]),
     })
     .strict()
     .optional(),

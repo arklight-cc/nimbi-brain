@@ -136,6 +136,41 @@ export const personaSchema = z
       })
       .strict()
       .optional(),
+    /** Memory. Longer instructions: extract.md, extract-feeling.md, extract-others.md ({list}). Needed by memory. */
+    memory: z
+      .object({
+        /** Names in the conversation record given to the memory model. */
+        user: z.string(),
+        character: z.string(),
+        event: z.string(),
+        interrupted: z.string(),
+        backchannel: z.string(),
+        /** A name or a word quoted in a list: {text}. */
+        quote: z.string(),
+        extract: z
+          .object({
+            /** {date} {facts} {self} {open} {turns}. */
+            request: z.string(),
+            fact: z.string(),
+            open: z.string(),
+            noFacts: z.string(),
+            noOpen: z.string(),
+            /** {problems}. */
+            retry: z.string(),
+            /** {topic} {problem}. */
+            about: z.string(),
+            noActivity: z.string(),
+            noResult: z.string(),
+            noWhen: z.string(),
+            futureNotOpen: z.string(),
+            lostDates: z.string(),
+            lostDate: z.string(),
+            factUncovered: z.string(),
+          })
+          .strict(),
+      })
+      .strict()
+      .optional(),
     /** Short texts the dialogue puts into the conversation. */
     dialogue: z
       .object({

@@ -22,6 +22,7 @@ phrase = "、。！？!?…"
 [date]
 weekdays = ["日", "月", "火", "水", "木", "金", "土"]
 format = "{month}月{day}日（{weekday}）{hour}時{minute}分"
+day = "{year}年{month}月{day}日（{weekday}）"
 
 [speaker]
 open = "［"
@@ -64,3 +65,34 @@ farewell = 'おやすみ|またね|bye'
 smallTalk = 'こんにちは|うん|そう|まあね'
 smallTalkStrip = '[\s、。！？!?]'
 callRequest = '通話|来て'
+
+# Reading what goes into memory, and checking what the memory model wrote. Regular expressions.
+[memory]
+# marks ignored when checking whether a line was said, or a name is in a summary (a character class)
+strip = '[\s、。，．,.!！?？「」『』…ー〜~・]'
+# words for that day only: a fact with one of these is a passing state, not a fact
+todayOnly = '今日|今夜|今朝|さっき|今から|明日|昨日|今晩'
+# words about what is coming: an event with one of these is still going on
+future = '明日|あした|あさって|明後日|来週|来月|今度|週末に|予定'
+# words about the past: then a plan may have started earlier, and its date is left as it is
+past = '昨日|きのう|おととい|一昨日|先週|先月|この前|前に|日前|週間前|か月前'
+# a result: a summary of something that went well or badly has one of these
+result = '勝|負け|敗|成功|失敗|受か|落ち|できた|できなかった|でき(ず|ない)|クリア|逃|釣れ|取れ|勝てな|うまくいっ|うまくいか|ダメ|だめ|合格|不合格|優勝|1位|一位|最下位|間に合|遅刻|壊|なくし|見つけ|完成|諦め|やめ'
+# when: every summary has one of these
+when = '\d|[一二三四五六七八九十]+(月|日|時|年)|今日|昨日|おととい|明日|先週|先月|去年|今年|今週|来週|来月|朝|昼|夜|夕方|午前|午後|最近|この前|前に|週末|曜'
+# ways of writing the same date word, evened out before comparing (after NFKC, spaces removed)
+dateSame = [["あした", "明日"], ["明後日", "あさって"]]
+
+# Dates of plans the owner said, which must stay in what is remembered. parts: what must be found for the
+# date to count as kept. {1} is a group as matched, {#1} the group as a number; a part with an unmatched group is left out.
+[[memory.dates]]
+pattern = '(明日|あした|あさって|明後日|再来週|来週|再来月|来月|来年|今週末|週末)(?:の)?(?:([月火水木金土日])曜日?)?'
+parts = ["{1}", "{2}曜"]
+
+[[memory.dates]]
+pattern = '(\d{1,2})月(\d{1,2})日'
+parts = ["{#1}月{#2}日"]
+
+[[memory.dates]]
+pattern = '(\d{1,2})日(?:の)?([月火水木金土日])曜'
+parts = ["{#1}日", "{2}曜"]
