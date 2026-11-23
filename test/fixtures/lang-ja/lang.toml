@@ -1,6 +1,7 @@
 # A Japanese language pack for tests (written for the tests; the real one is nimbi-lang-ja)
 code = "ja"
 notePrefix = "（"
+time = '何時|時間|\d+\s*時|明日|朝|夜|寝る|おはよ|おやすみ|予定|いつ'
 
 speakable = [
   # laughter written as w (www, or one w after Japanese text)
@@ -17,3 +18,11 @@ stops = "。！？!?"
 closers = "」』）)"
 growing = "…!?！？"
 phrase = "、。！？!?…"
+
+[date]
+weekdays = ["日", "月", "火", "水", "木", "金", "土"]
+format = "{month}月{day}日（{weekday}）{hour}時{minute}分"
+
+[speaker]
+open = "［"
+close = "］"

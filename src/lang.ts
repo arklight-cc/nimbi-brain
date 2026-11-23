@@ -42,6 +42,19 @@ export const langSchema = z.object({
   speakable: z.array(z.tuple([regex, z.string()])).default([]),
   /** A reply that opens with this is a stage note (such as "(listened quietly)"), not speech. */
   notePrefix: z.string().default('('),
+  /** Words that show talk about time or dates (then the current time is noted). A regular expression. */
+  time: regex,
+  /** The current date and time as said in this language. */
+  date: z
+    .object({
+      /** Sunday first. */
+      weekdays: z.array(z.string()).length(7),
+      /** {month} {day} {weekday} {hour} {minute} (minute has two digits). */
+      format: z.string(),
+    })
+    .strict(),
+  /** The marks around a speaker's name at the start of a line, for people other than the owner: "[Name]hello". */
+  speaker: z.object({ open: z.string().min(1), close: z.string().min(1) }).strict(),
 }).strict();
 export type Lang = z.output<typeof langSchema>;
 

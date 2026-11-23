@@ -41,11 +41,50 @@ export const personaSchema = z
       })
       .strict()
       .default({}),
+    /** Pieces of the persona prompt (prompt.md) that depend on settings. */
+    prompt: z
+      .object({
+        named: z.string(),
+        unnamed: z.string(),
+        partner: z.string(),
+        partnerUnknown: z.string(),
+        moveItem: z.string().default('{move} ({desc})'),
+        /** Moves offered only when staying quiet is on. */
+        throughMoves: z.array(word).default([]),
+        moveDesc: z.record(z.string()).default({}),
+        /** Appended when the owner adds instructions in the config. {extra}. */
+        extra: z.string(),
+        /** Heading of the traits as given to the memory model. */
+        traitsHeading: z.string(),
+      })
+      .strict(),
+    /** Short texts the dialogue puts into the conversation. */
+    dialogue: z
+      .object({
+        fallbackLine: z.string(),
+        warmup: z.string(),
+        silent: z.string(),
+        noUser: z.string(),
+        nothingSaid: z.string(),
+        cut: z.string(),
+        note: z.string(),
+        now: z.string(),
+        turnSilence: z.string(),
+        turnGreet: z.string(),
+        turnArrive: z.string(),
+        turnDm: z.string(),
+        ownerUnknown: z.string(),
+        whoRule: z.string(),
+        whoOther: z.string(),
+        whoOwner: z.string(),
+      })
+      .strict(),
   })
   .strict()
   .superRefine((p, ctx) => {
     if (!p.header.moves.includes(p.header.defaultMove)) ctx.addIssue({ code: 'custom', path: ['header', 'defaultMove'], message: 'is not one of header.moves' });
     if (!p.header.moods.includes(p.header.defaultMood)) ctx.addIssue({ code: 'custom', path: ['header', 'defaultMood'], message: 'is not one of header.moods' });
+    for (const m of p.prompt.throughMoves) if (!p.header.moves.includes(m)) ctx.addIssue({ code: 'custom', path: ['prompt', 'throughMoves'], message: `"${m}" is not one of header.moves` });
   });
 
 export type Persona = z.output<typeof personaSchema> & {
@@ -60,7 +99,8 @@ export function loadPersona(dir: string): Persona {
   const p = parseSection(personaSchema, parse(readFileSync(file, 'utf8')), 'persona');
   const texts: Record<string, string> = {};
   for (const f of readdirSync(dir)) {
-    if (f.endsWith('.md')) texts[basename(f, '.md')] = readFileSync(join(dir, f), 'utf8').trim();
+    // a Windows checkout may have CRLF line endings; the texts must be the same everywhere
+    if (f.endsWith('.md')) texts[basename(f, '.md')] = readFileSync(join(dir, f), 'utf8').replace(/\r\n/g, '\n').trim();
   }
   return { ...p, texts };
 }

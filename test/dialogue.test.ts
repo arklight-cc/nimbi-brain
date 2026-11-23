@@ -1,4 +1,4 @@
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -42,19 +42,24 @@ const read = (chunks: string[]) => {
 describe('loading a persona and a language pack', () => {
   it('reads the values and the instruction texts', () => {
     expect(persona.header.moods).toContain('smug');
-    expect(textOf(persona, 'character')).toBe('テスト用の性格。');
+    expect(textOf(persona, 'traits')).toBe('- 明るい。\n- からかう。');
     expect(() => textOf(persona, 'nope')).toThrow('the persona has no nope.md');
     expect(lang.code).toBe('ja');
   });
 
   it('says which field is wrong', () => {
     const dir = mkdtempSync(join(tmpdir(), 'persona-'));
-    writeFileSync(join(dir, 'persona.toml'), 'lang = "ja"\n[header]\nmoves = ["react"]\nmoods = ["neutral"]\ndefaultMove = "tease"\ndefaultMood = "neutral"\n');
+    const good = readFileSync(join('test', 'fixtures', 'persona-ja', 'persona.toml'), 'utf8');
+    writeFileSync(join(dir, 'persona.toml'), good.replace('defaultMove = "react"', 'defaultMove = "wave"'));
     expect(() => loadPersona(dir)).toThrow('persona.header.defaultMove: is not one of header.moves');
     expect(() => loadLang(dir)).toThrow('no language pack');
     // a key in the wrong table (TOML puts keys after [sentences] inside it) is an error, not silently ignored
     writeFileSync(join(dir, 'lang.toml'), 'code = "ja"\n[sentences]\nend = "。"\nstops = "。"\nphrase = "。"\nspeakable = []\n');
     expect(() => loadLang(dir)).toThrow('lang.sentences');
+    // a Windows checkout may turn line endings into CRLF; the texts must not change
+    writeFileSync(join(dir, 'persona.toml'), good);
+    writeFileSync(join(dir, 'traits.md'), '- 明るい。\r\n- からかう。\r\n');
+    expect(textOf(loadPersona(dir), 'traits')).toBe('- 明るい。\n- からかう。');
   });
 });
 
