@@ -168,6 +168,61 @@ export const personaSchema = z
             factUncovered: z.string(),
           })
           .strict(),
+        /** Organizing: same-story.md, pick-kind.md, assign.md, merge.md. */
+        organize: z
+          .object({
+            details: z.string(),
+            feeling: z.string(),
+            /** {who} {text}. */
+            quote: z.string(),
+            /** {event} {groups}. */
+            sameStory: z.string(),
+            /** {n} {events}. */
+            group: z.string(),
+            /** {kinds} {topic}. */
+            pickKind: z.string(),
+            noKinds: z.string(),
+            /** {events} {groups} {kinds}. */
+            assign: z.string(),
+            /** {n} {kind} {events}. */
+            assignGroup: z.string(),
+            noGroups: z.string(),
+            /** {events}. */
+            merge: z.string(),
+            mergeFeeling: z.string(),
+          })
+          .strict(),
+        /** What goes with a reply. */
+        recall: z
+          .object({
+            found: z.string(),
+            /** {newer} {older}. */
+            foundNewer: z.string(),
+            onlyRecord: z.string(),
+            dates: z.string(),
+            heard: z.string(),
+            /** {owner} {name}. */
+            others: z.string(),
+            ownerUnknown: z.string(),
+            noDodge: z.string(),
+            feeling: z.string(),
+            feelingMark: z.string(),
+            byDiary: z.string(),
+            /** {topics}. */
+            ambiguous: z.string(),
+            ambiguousDiary: z.string(),
+            ambiguousNoDiary: z.string(),
+            none: z.string(),
+            noneDiary: z.string(),
+            noneNoDiary: z.string(),
+            earlier: z.string(),
+            earlierFeeling: z.string(),
+            /** {hour} {minute} {summary} {details} {feeling}. */
+            line: z.string(),
+            lineDetails: z.string(),
+            lineFeeling: z.string(),
+          })
+          .strict(),
       })
       .strict()
       .optional(),

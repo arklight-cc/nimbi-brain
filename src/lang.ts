@@ -53,6 +53,10 @@ export const langSchema = z.object({
       format: z.string(),
       /** A day with the year: {year} {month} {day} {weekday}. Needed by memory. */
       day: z.string().optional(),
+      /** Shorter days for memory: {month} {day}; with {year}; with {weekday}. */
+      monthDay: z.string().optional(),
+      yearMonthDay: z.string().optional(),
+      monthDayWeekday: z.string().optional(),
     })
     .strict(),
   /** The marks around a speaker's name at the start of a line, for people other than the owner: "[Name]hello". */
@@ -90,6 +94,32 @@ export const langSchema = z.object({
       dateSame: z.array(z.tuple([z.string().min(1), z.string()])).default([]),
       /** Dates of plans the owner said: what must stay in what is remembered ({1} a group, {#1} as a number). */
       dates: z.array(z.object({ pattern: regex, parts: z.array(z.string().min(1)).min(1) }).strict()).default([]),
+      /** Words matched against memories: runs of these. */
+      terms: regex,
+      /** Words that frame a question and say nothing about its subject (not matched). */
+      stopTerms: z.array(z.string()).default([]),
+      /** Kinds of memory that say nothing about what they are about: made from the event's own words instead. */
+      vagueKind: regex,
+      /** Taken off an activity or heading to make a kind, in order: [pattern, replacement]. */
+      kindStrip: z.array(z.tuple([regex, z.string()])).default([]),
+      /** List separator in what memory writes. */
+      listSep: z.string(),
+      /** When a question asks about, checked in this order. month: a month number in group 1. */
+      periods: z
+        .object({
+          twoDaysAgo: regex,
+          yesterday: regex,
+          today: regex,
+          lastWeek: regex,
+          thisWeek: regex,
+          recent: regex,
+          lastMonth: regex,
+          thisMonth: regex,
+          month: regex,
+        })
+        .partial()
+        .strict()
+        .default({}),
     })
     .strict()
     .optional(),

@@ -24,7 +24,7 @@ export type MemoryWords = {
 export function memoryWords(persona: Persona, lang: Lang): MemoryWords {
   if (!persona.memory) throw new Error('the persona has no [memory]');
   if (!lang.memory) throw new Error(`the language pack "${lang.code}" has no [memory]`);
-  if (!lang.date.day) throw new Error(`the language pack "${lang.code}" has no date.day`);
+  for (const k of ['day', 'monthDay', 'yearMonthDay', 'monthDayWeekday'] as const) if (!lang.date[k]) throw new Error(`the language pack "${lang.code}" has no date.${k}`);
   if (!lang.phrases) throw new Error(`the language pack "${lang.code}" has no [phrases]`);
   return { persona, lang, m: persona.memory, l: lang.memory };
 }

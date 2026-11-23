@@ -21,3 +21,8 @@ export * from './memory/module.ts';
 export * from './memory/sqlite.ts';
 export * from './memory/store.ts';
 export * from './memory/extract.ts';
+export * from './memory/organize.ts';
+export * from './memory/recall.ts';
+export * from './memory/recallModule.ts';
+export * from './memory/search.ts';
+export * from './memory/vectors.ts';

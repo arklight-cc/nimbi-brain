@@ -114,3 +114,55 @@ futureNotOpen = "予定なのに open が false"
 lostDates = "日付{dates}がない"
 lostDate = "{phrase}（元の発言の日付）"
 factUncovered = "事実「{key}」（{turn}行目）が出来事にない"
+
+# Organizing memory: same-story.md (is a new record the same story as an old one), pick-kind.md (a kind for a new
+# story), assign.md (both for several records at once), merge.md (one text per kind from its records)
+[memory.organize]
+# one record as shown: {date}: {summary}{details}{feeling} {quotes}
+details = "［細部: {details}］"
+feeling = "［キャラの気持ち: {feeling}］"
+# {who} is memory.user or memory.character
+quote = "{who}「{text}」"
+sameStory = "## 新しい記録\n{event}\n\n## 前からある記録の束\n{groups}"
+group = "### 束 {n}\n{events}"
+pickKind = "## いまある種類\n{kinds}\n\n## 新しい記憶の見出し\n{topic}"
+noKinds = "（まだない）"
+assign = "## 新しい記録\n{events}\n\n## 前からある記録の束\n{groups}\n\n## いまある種類\n{kinds}"
+assignGroup = "### 束 {n}（種類: {kind}）\n{events}"
+noGroups = "（近い束はない）"
+merge = "## 記録（古い順）\n{events}"
+# added to merge.md when a record has her feeling
+mergeFeeling = "- 記録に「キャラの気持ち」があれば、その出来事のところに「（キャラクターの気持ち: 〜）」と、キャラ自身の言葉のまま短く添える。気持ちを事実のように書き換えない。気持ちから事実を足さない。"
+
+# Recalling: what goes with a reply
+[memory.recall]
+# one memory found: its text follows (the first sentence is how things are now, then what happened, oldest first)
+found = "## 思い出した記録（最初の文が、いまの状態。そのあとは古い順の経緯）"
+# found, and its sequel came up in this call: {newer} (lines of this call) and {older} (the memory)
+foundNewer = "## 思い出した記録（いまの状態は、この通話で話した新しいほう）\n- この通話で話したこと（新しいほう。前からの記録と食い違ったら、こちらが正しい）:\n{newer}\n- 前からの記録（古いほう）:\n  {older}"
+onlyRecord = "- 記録に書いてあることだけを、覚えていることとして話す。書いていないことは、覚えていないことにする。"
+dates = "- 記録の日付と、いまの日付を比べて、昔のことか最近のことかを取り違えない。"
+heard = "- 記録の出来事は、ユーザーがしたこと。わたしはその場にいなかった（通話でユーザーから聞いただけ）。だから「〜したんでしょ」「〜って言ってたじゃん」のように、聞いた話として話す。わたしが見た・やった・泣いたように話さない。記録の中のキャラクターの言葉は、通話の中でわたしが言ったこと。"
+# named people other than the owner in the memory: {owner} (the owner's name, or ownerUnknown) and {name}
+others = "- 記録の「ユーザー」は{owner}のこと。名前で書いてある人（「{name}は〜」）は、{owner}とは別の、通話に来たことのある人。その人のことも、記録に書いてあれば覚えていることとして話す（「{name}は〜って言ってたじゃん」）。"
+ownerUnknown = "ユーザー"
+noDodge = "- 「覚えてる？」「何だっけ？」と確かめるように聞かれても、はぐらかさない。からかってもいいが、記録に書いてあることは同じ返事の中で答える（「秋でしょ。忘れたの？」）。"
+# when the memory has her feeling (found by feelingMark in the text)
+feeling = "- 「キャラクターの気持ち」「わたしの気持ち」は、そのときわたしが感じたこと。聞かれたら、自分の気持ちとして話してよい。気持ちから、記録にない出来事を作らない。"
+feelingMark = "キャラクターの気持ち"
+# with a diary: what it says counts as remembered even when no memory was found
+byDiary = "- 記録が見つからなくても、日記に書いてあることは覚えていることとして話す。日付で聞かれた（昨日・おととい・〇曜日・〇月〇日・今週）なら、特に日記を見て答える。"
+# more than one memory fits: {topics}, one "- " line each
+ambiguous = "## 思い出しかけている記録（どれのことか決められない）\n{topics}"
+ambiguousDiary = "- 日記でも分からなければ、中身はまだ思い出せていないので、どっちのことか聞き返す。"
+ambiguousNoDiary = "- 中身はまだ思い出せていない。どっちのことか聞き返す。"
+none = "## 思い出した記録\nなし。この話に当たる記録は見つからなかった。"
+noneDiary = "- 日記にも会話にも出てこないことは、覚えているように話さない。知らないと言う。"
+noneNoDiary = "- 覚えていないことを、覚えているように話さない。会話の中に出てこないことは、知らないと言う。"
+# the mid-term: what was said earlier in this call and fell out of the conversation, as events
+earlier = "## この通話のはじめのほうで話したこと（要約。そのあとの会話は、下にそのまま続く）"
+earlierFeeling = "（［わたしの気持ち］は、そのときわたしが感じたこと）"
+# one event of this call: {hour} {minute} {summary} {details} {feeling}
+line = "- {hour}時{minute}分ごろ: {summary}{details}{feeling}"
+lineDetails = "［細部: {details}］"
+lineFeeling = "［わたしの気持ち: {feeling}］"

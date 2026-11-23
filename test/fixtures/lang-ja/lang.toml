@@ -23,6 +23,9 @@ phrase = "、。！？!?…"
 weekdays = ["日", "月", "火", "水", "木", "金", "土"]
 format = "{month}月{day}日（{weekday}）{hour}時{minute}分"
 day = "{year}年{month}月{day}日（{weekday}）"
+monthDay = "{month}月{day}日"
+yearMonthDay = "{year}年{month}月{day}日"
+monthDayWeekday = "{month}月{day}日（{weekday}）"
 
 [speaker]
 open = "［"
@@ -82,6 +85,29 @@ result = '勝|負け|敗|成功|失敗|受か|落ち|できた|できなかっ�
 when = '\d|[一二三四五六七八九十]+(月|日|時|年)|今日|昨日|おととい|明日|先週|先月|去年|今年|今週|来週|来月|朝|昼|夜|夕方|午前|午後|最近|この前|前に|週末|曜'
 # ways of writing the same date word, evened out before comparing (after NFKC, spaces removed)
 dateSame = [["あした", "明日"], ["明後日", "あさって"]]
+
+# Searching memory. Words matched against memories: runs of these (no word splitter, so nothing to install)
+terms = '[\p{Script=Han}々]{2,}|[\p{Script=Katakana}ー]{2,}|[A-Za-z0-9＋+]{2,}'
+# words that frame a question and say nothing about what it is about (not matched)
+stopTerms = ["一緒", "最近", "前回", "今日", "昨日", "先週", "先月", "今週", "今月", "去年", "今年", "来週", "来月", "明日", "何回", "覚", "話"]
+# kinds of memory that say nothing about what they are about ("chatting", "life"): made from the event's own words instead
+vagueKind = '^(雑談|会話|日常会話|お話|おはなし|話|話題|おしゃべり|お喋り|世間話|日常|生活|その他|近況|質問|確認|情報|約束|思い出話|やりとり|やり取り|交流|対話|コミュニケーション)$'
+# taken off an activity or heading to make a kind ("猫の話" -> "猫"), in order
+kindStrip = [['(について|に関する|に関して)?の?(話題|話|会話|雑談|紹介|確認|相談|約束)$', ''], ['^(次回|今度)の', '']]
+# list separator in what memory writes
+listSep = "、"
+
+# When a question asks about: each a regular expression, checked in this order. month: a month number in group 1
+[memory.periods]
+twoDaysAgo = 'おととい|一昨日'
+yesterday = '昨日|きのう'
+today = '今日|さっき'
+lastWeek = '先週'
+thisWeek = '今週'
+recent = '最近|この前|こないだ'
+lastMonth = '先月'
+thisMonth = '今月'
+month = '(\d{1,2})月'
 
 # Dates of plans the owner said, which must stay in what is remembered. parts: what must be found for the
 # date to count as kept. {1} is a group as matched, {#1} the group as a number; a part with an unmatched group is left out.
