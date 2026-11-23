@@ -1,0 +1,16 @@
+# A persona for tests (written for the tests; the real default is nimbi-persona-default)
+lang = "ja"
+
+[header]
+moves = ["react", "tease", "spar", "deflate", "celebrate"]
+moods = ["neutral", "smug", "happy"]
+waits = ["short", "normal", "long", "none"]
+acts = ["join", "bye"]
+defaultMove = "react"
+defaultMood = "neutral"
+
+[repeat]
+habits = ["もしかして", "それとも"]
+note = "最近の返事で、同じ言い回しを何度も使っている（{found}）。今回はこれを使わず、別の言い方にする。"
+item = "「{text}」"
+opening = "「{text}」で始める"

@@ -1,0 +1,57 @@
+name: test
+
+on:
+  push:
+  pull_request:
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        # macOS is skipped: it uses the free minutes much faster
+        os: [windows-latest, ubuntu-latest]
+    steps:
+      # The kernel repository is private; reading it needs the org secret NIMBI_READ_TOKEN.
+      - name: check the token
+        id: token
+        shell: bash
+        env:
+          T: ${{ secrets.NIMBI_READ_TOKEN }}
+        run: |
+          if [ -z "$T" ]; then
+            echo "::error::NIMBI_READ_TOKEN is not set, so the kernel cannot be checked out and no tests ran"
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+        with:
+          path: nimbi-brain
+      - uses: actions/checkout@v4
+        with:
+          repository: arklight-cc/nimbi-kernel
+          token: ${{ secrets.NIMBI_READ_TOKEN }}
+          path: nimbi-kernel
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: nimbi-brain/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: pnpm install --frozen-lockfile
+        working-directory: nimbi-kernel
+      - run: pnpm install --frozen-lockfile
+        working-directory: nimbi-brain
+      - run: pnpm typecheck
+        working-directory: nimbi-brain
+      - run: pnpm test
+        working-directory: nimbi-brain

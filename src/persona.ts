@@ -1,0 +1,73 @@
+/**
+ * The persona (docs/DESIGN.md §4.1): who the character is and every LLM instruction, as data.
+ *   <dir>/persona.toml  structured values (what the reply header may contain, phrase habits, short templates)
+ *   <dir>/*.md          longer instruction texts, by name (character.md, reply.md, ...)
+ * Code only assembles these and reads the answers. Adding a mood or a habit is a persona change.
+ */
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { basename, join } from 'node:path';
+import { parseSection, z } from '@arklight/nimbi-kernel';
+import { parse } from 'smol-toml';
+
+const word = z.string().regex(/^[a-z][a-z0-9_-]*$/, 'lowercase letters, digits, _ and -');
+
+export const personaSchema = z
+  .object({
+    /** The language this persona is written in (matches the language pack). */
+    lang: z.string().min(1),
+    /**
+     * What the reply header (the bracketed line the model writes before speaking) may contain.
+     * move: the delivery of the line. mood: the feeling she is acting. wait: how long until she speaks
+     * first next time. act: joining or leaving a call.
+     */
+    header: z.object({
+      moves: z.array(word).min(1),
+      moods: z.array(word).min(1),
+      waits: z.array(word).default([]),
+      acts: z.array(word).default([]),
+      defaultMove: word,
+      defaultMood: word,
+    }).strict(),
+    /** Phrases she tends to overuse; named in the next turn's note when they repeat. */
+    repeat: z
+      .object({
+        habits: z.array(z.string()).default([]),
+        /** The note. {found} is the list of items. */
+        note: z.string().default(''),
+        /** One repeated phrase. {text}. */
+        item: z.string().default('"{text}"'),
+        /** A repeated opening. {text}. */
+        opening: z.string().default('starting with "{text}"'),
+      })
+      .strict()
+      .default({}),
+  })
+  .strict()
+  .superRefine((p, ctx) => {
+    if (!p.header.moves.includes(p.header.defaultMove)) ctx.addIssue({ code: 'custom', path: ['header', 'defaultMove'], message: 'is not one of header.moves' });
+    if (!p.header.moods.includes(p.header.defaultMood)) ctx.addIssue({ code: 'custom', path: ['header', 'defaultMood'], message: 'is not one of header.moods' });
+  });
+
+export type Persona = z.output<typeof personaSchema> & {
+  /** Instruction texts by file name without .md. */
+  texts: Record<string, string>;
+};
+
+/** Reads a persona folder. */
+export function loadPersona(dir: string): Persona {
+  const file = join(dir, 'persona.toml');
+  if (!existsSync(file)) throw new Error(`no persona at ${file}`);
+  const p = parseSection(personaSchema, parse(readFileSync(file, 'utf8')), 'persona');
+  const texts: Record<string, string> = {};
+  for (const f of readdirSync(dir)) {
+    if (f.endsWith('.md')) texts[basename(f, '.md')] = readFileSync(join(dir, f), 'utf8').trim();
+  }
+  return { ...p, texts };
+}
+
+/** An instruction text the code needs; a clear error when the persona lacks it. */
+export function textOf(p: Persona, name: string): string {
+  const t = p.texts[name];
+  if (t === undefined) throw new Error(`the persona has no ${name}.md`);
+  return t;
+}

@@ -1,0 +1,18 @@
+# A Japanese language pack for tests (written for the tests; the real one is nimbi-lang-ja)
+code = "ja"
+notePrefix = "（"
+
+speakable = [
+  # laughter written as w (www, or one w after Japanese text)
+  ['[wｗ]{2,}|(?<=[ぁ-んァ-ヶー一-龠、。！？!?])[wｗ](?=$|[\s、。！？!?])', ''],
+  ['!', '！'],
+  ['\?', '？'],
+]
+
+[sentences]
+end = "。！？!?…♪"
+trail = "。！？!?…♪」』）)"
+clause = "、，,"
+stops = "。！？!?"
+closers = "」』）)"
+growing = "…!?！？"
