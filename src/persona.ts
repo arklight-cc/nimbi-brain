@@ -88,6 +88,26 @@ export const personaSchema = z
         traitsHeading: z.string(),
       })
       .strict(),
+    /** Speaking first when the owner is quiet (the judge's instruction is speak-judge.md). Needed by initiative. */
+    initiative: z
+      .object({
+        /** One conversation line for the judge: {who} {text}. */
+        judgeLine: z.string(),
+        judgeUser: z.string(),
+        judgeSelf: z.string(),
+        /** After the lines: {sec} quiet so far, {ignored} judgeIgnored when she spoke first and got no answer. */
+        judgeHint: z.string(),
+        judgeIgnored: z.string(),
+        /** Noted when the owner's answers have been thin. */
+        weakNote: z.string(),
+        /** {style}: the chosen style's text. */
+        styleNote: z.string(),
+        styles: z
+          .array(z.object({ text: z.string(), weight: z.number().nonnegative(), weakWeight: z.number().nonnegative(), topics: z.boolean().default(false) }).strict())
+          .min(1),
+      })
+      .strict()
+      .optional(),
     /** Short texts the dialogue puts into the conversation. */
     dialogue: z
       .object({

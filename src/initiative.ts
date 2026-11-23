@@ -1,0 +1,229 @@
+/**
+ * Initiative: speaking first in a call when the owner has been quiet.
+ *
+ * After each reply, a timer by the wait the reply header chose (short, normal, long; none: do not). When it
+ * runs out and nobody is talking, a judge (the persona's speak-judge.md) says how natural speaking first is
+ * now, and that becomes the chance. Not now: ask again when the silence has doubled (at most 5 minutes on).
+ * - No answer to speaking first: she does not chase (next time after they speak), and the next wait doubles.
+ * - At least minGapSec between two times she speaks first.
+ * - After a goodbye from the owner, not until they speak again. Not in an empty call, not while they type.
+ * - Thin answers (backchannels only, short sounds, silence) weakAfter times in a row: the reply is told so.
+ */
+import { parseSection, z, type LlmProvider, type ModuleContext, type NimbiModule } from '@arklight/nimbi-kernel';
+import type { Lang } from './lang.ts';
+import type { Persona } from './persona.ts';
+import { fill } from './text.ts';
+
+export const initiativeConfigSchema = z
+  .object({
+    enabled: z.boolean().default(true),
+    /** Waits for the header's short, normal and long (seconds). */
+    shortSec: z.number().positive().default(5),
+    normalSec: z.number().positive().default(10),
+    longSec: z.number().positive().default(25),
+    /** Never exactly the same wait: up to this share more or less. */
+    jitter: z.number().min(0).max(0.9).default(0.25),
+    /** Shortest time between two times she speaks first (seconds). */
+    minGapSec: z.number().nonnegative().default(30),
+    /** This many thin answers in a row and the reply is told the owner's answers are thin. */
+    weakAfter: z.number().int().positive().default(3),
+  })
+  .strict();
+export type InitiativeConfig = z.output<typeof initiativeConfigSchema>;
+
+type InitiativeText = NonNullable<Persona['initiative']>;
+
+/** How she speaks first this time, chosen by weight (other weights when the owner's answers are thin). */
+export function proactiveStyle(t: InitiativeText, weak: boolean, rnd: () => number = Math.random): { text: string; note: string; useTopics: boolean } {
+  const w = (s: InitiativeText['styles'][number]) => (weak ? s.weakWeight : s.weight);
+  let r = rnd() * t.styles.reduce((n, s) => n + w(s), 0);
+  const s = t.styles.find((x) => (r -= w(x)) < 0) ?? t.styles.at(-1)!;
+  return { text: s.text, note: fill(t.styleNote, { style: s.text }), useTopics: s.topics };
+}
+
+/** How natural speaking first is now (0 to 100), by the judge; null when the answer has no number. */
+export async function speakScore(
+  llm: Pick<LlmProvider, 'stream'>,
+  persona: Persona,
+  lines: readonly { role: 'user' | 'assistant'; text: string }[],
+  hint: string,
+  signal?: AbortSignal,
+): Promise<number | null> {
+  const t = persona.initiative!;
+  const judge = persona.texts['speak-judge'];
+  if (judge === undefined) throw new Error('the persona has no speak-judge.md');
+  const text =
+    lines
+      .slice(-8)
+      .map((l) => fill(t.judgeLine, { who: l.role === 'user' ? t.judgeUser : t.judgeSelf, text: l.text }))
+      .join('\n') + (hint ? `\n${hint}` : '');
+  let out = '';
+  for await (const c of llm.stream({ system: [{ text: judge, stable: true }], messages: [{ role: 'user', text }], maxOutputTokens: 8, signal })) out += c;
+  const n = Number(out.match(/\d+/)?.[0] ?? NaN);
+  return Number.isFinite(n) ? Math.max(0, Math.min(100, n)) : null;
+}
+
+type Phrases = NonNullable<Lang['phrases']>;
+
+/** Characters of content left after set phrases (greetings, backchannels) and marks. */
+export function contentAfterSmallTalk(text: string, p: Phrases): number {
+  return [...text.replace(new RegExp(p.smallTalk, 'giu'), '').replace(new RegExp(p.smallTalkStrip, 'gu'), '')].length;
+}
+
+export const isFarewell = (text: string, p: Phrases) => new RegExp(p.farewell, 'iu').test(text);
+
+export class InitiativeModule implements NimbiModule {
+  readonly id = 'brain.initiative';
+  readonly configSection = 'initiative';
+  readonly provides = [];
+  readonly needs = ['persona', 'talk', 'hearing', 'speech', 'llm'];
+  readonly wants = ['voice'];
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  private readonly random: () => number;
+
+  constructor(opts: { random?: () => number } = {}) {
+    this.random = opts.random ?? Math.random;
+  }
+
+  async start(ctx: ModuleContext): Promise<void> {
+    const cfg = parseSection(initiativeConfigSchema, ctx.config, 'initiative');
+    const { persona, lang } = ctx.services.get('persona');
+    const text = persona.initiative;
+    const phrases = lang.phrases;
+    if (!text) throw new Error('the persona has no [initiative], which speaking first needs');
+    if (!phrases) throw new Error(`the language pack "${lang.code}" has no [phrases], which speaking first needs`);
+    const talk = ctx.services.get('talk');
+    const hearing = ctx.services.get('hearing');
+    const speech = ctx.services.get('speech');
+    const llm = ctx.services.get('llm').forRole('dialogue');
+    const voice = () => (ctx.services.has('voice') ? ctx.services.get('voice') : null);
+    const rnd = this.random;
+    const log = (m: string) => ctx.log.info(m);
+
+    const pro = {
+      /** Bumped whenever the wait is cancelled (a judgement in flight is then not used). */
+      seq: 0,
+      /** Judgements during this silence. */
+      judged: 0,
+      /** The wait the last reply's header chose. */
+      wait: undefined as string | undefined,
+      lastAt: 0,
+      /** She spoke first and the owner has not said anything since. */
+      spokeUp: false,
+      /** Times in a row she spoke first and got no answer. */
+      ignored: 0,
+      /** Thin answers in a row. */
+      weak: 0,
+      /** The last thing the owner said came as text (then she may speak even if they are not in the call). */
+      lastText: false,
+      /** The owner said goodbye: not until they speak again. */
+      farewell: false,
+      typingAt: 0,
+    };
+    const weakNow = () => pro.weak >= cfg.weakAfter;
+    const set = (f: () => void, ms: number) => {
+      this.timer = setTimeout(f, ms);
+      this.timer.unref?.();
+    };
+    const cancel = () => {
+      if (this.timer) clearTimeout(this.timer);
+      this.timer = null;
+      pro.seq++;
+    };
+    const joined = () => voice()?.channelId ?? null;
+    const ownerHere = () => {
+      const v = voice();
+      return !!v && v.channelId !== null && v.ownerChannel() === v.channelId;
+    };
+    const someoneTalking = () => hearing.speaking || talk.busy || speech.playing;
+
+    const schedule = () => {
+      cancel();
+      if (!cfg.enabled || pro.wait === 'none' || pro.farewell) return;
+      const base = { short: cfg.shortSec, normal: cfg.normalSec, long: cfg.longSec }[pro.wait ?? 'normal'] ?? cfg.normalSec;
+      const sec = base * 2 ** Math.min(pro.ignored, 3) * (1 + (rnd() * 2 - 1) * cfg.jitter);
+      pro.judged = 0;
+      set(() => fire(sec), sec * 1000);
+    };
+    /** Look again when they have been quiet for waited seconds (now: how long so far). */
+    const recheck = (waited: number, now: number) => set(() => fire(waited), Math.max(0, waited - now) * 1000);
+    const fire = (waited: number) => {
+      this.timer = null;
+      if (someoneTalking()) return; // decided again after the next reply
+      if (joined() === null) return; // not in a call (no speaking first by text here)
+      if (!pro.lastText && !ownerHere()) return; // nobody to talk to
+      // the owner is typing (2026-11-21: she spoke up while they typed): look again a little later
+      if (Date.now() - pro.typingAt < 10_000) return recheck(waited + 8, waited);
+      if (!pro.judged) pro.weak++; // nothing came after her line (counted once per silence)
+      if (pro.spokeUp) {
+        // she spoke first and got no answer: no chasing (next time after they speak)
+        pro.ignored++;
+        log(`  spoke first and got no answer, so not chasing (waited ${Math.round(waited)} s)`);
+        return;
+      }
+      const gap = cfg.minGapSec * 1000 - (Date.now() - pro.lastAt);
+      if (gap > 0) return set(() => fire(waited + gap / 1000), gap);
+      void judge(waited);
+    };
+    const judge = async (waited: number) => {
+      const seq = pro.seq;
+      const hint = fill(text.judgeHint, { sec: Math.round(waited), ignored: pro.ignored ? text.judgeIgnored : '' });
+      const score = await speakScore(llm, persona, talk.lines, hint).catch(() => null);
+      // while judging: they spoke, a reply started, or she left the call
+      if (seq !== pro.seq || someoneTalking() || joined() === null) return;
+      pro.judged++;
+      const chance = (score ?? 50) / 100;
+      const why = `the moment ${score ?? 'unknown'}/100 -> ${Math.round(chance * 100)}%`;
+      if (rnd() >= chance) {
+        const next = Math.min(waited * 2, waited + 300);
+        log(`  not speaking first yet (quiet ${Math.round(waited)} s; ${why}; looking again at ${Math.round(next)} s)`);
+        return recheck(next, waited);
+      }
+      if (!talk.speakUp()) return;
+      pro.lastAt = Date.now();
+      pro.spokeUp = true;
+      log(`  speaking first (quiet ${Math.round(waited)} s; wait ${pro.wait ?? 'normal'}; ${why}${weakNow() ? '; thin answers' : ''})`);
+    };
+
+    // what goes with speaking first: how to speak this time, and whether the answers have been thin
+    talk.addProactiveContext((kind) => {
+      if (kind !== 'silence') return undefined;
+      const style = proactiveStyle(text, weakNow(), rnd);
+      log(`  how she speaks first: ${style.text}`);
+      return { note: `${weakNow() ? text.weakNote : ''}${style.note}` };
+    });
+    // and with a reply: whether the answers have been thin
+    talk.addContext(() => (weakNow() ? { note: text.weakNote } : undefined));
+
+    ctx.bus.on('brain.said', (e) => {
+      pro.wait = e.wait;
+      schedule();
+    });
+    ctx.bus.on('brain.heard', (e) => {
+      if (e.via === 'text') cancel();
+      if (e.kind === 'turn' || e.kind === 'backchannel' || e.kind === 'dropped') {
+        pro.lastText = e.via === 'text';
+        if (e.kind === 'turn') pro.farewell = isFarewell(e.text, phrases);
+        if (e.kind !== 'dropped') {
+          pro.spokeUp = false;
+          pro.ignored = 0;
+        }
+        // backchannels only, dropped short sounds, and short answers ("そう", "まあね") are thin; laughter is not
+        if ((e.kind === 'turn' && contentAfterSmallTalk(e.text, phrases) >= 4) || e.laughed) pro.weak = 0;
+        else pro.weak++;
+      }
+      // nothing to answer (a short sound, a backchannel while she talked): get ready to speak first again
+      if (!talk.busy) schedule();
+    });
+    ctx.bus.on('hear.start', () => cancel());
+    ctx.bus.on('voice.left', () => cancel());
+    ctx.bus.on('text.typing', () => {
+      pro.typingAt = Date.now();
+    });
+  }
+
+  async stop(): Promise<void> {
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
+  }
+}

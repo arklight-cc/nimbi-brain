@@ -58,3 +58,8 @@ filler = '^[ぁ-んァ-ヶー]$'
 laughter = '^[\s、。！!？?…ー〜~]*(?:あはは+|ははは*|わはは+|ふふふ*|へへへ*|えへへ+|くくく*|[wｗ]+)[\s、。！!？?…ー〜~]*$'
 # sentence endings after which a longer pause comes (trailing off)
 trailingOff = ["…", "‥", "..."]
+
+[phrases]
+farewell = 'おやすみ|またね|bye'
+smallTalk = 'こんにちは|うん|そう|まあね'
+smallTalkStrip = '[\s、。！？!?]'

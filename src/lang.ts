@@ -55,6 +55,18 @@ export const langSchema = z.object({
     .strict(),
   /** The marks around a speaker's name at the start of a line, for people other than the owner: "[Name]hello". */
   speaker: z.object({ open: z.string().min(1), close: z.string().min(1) }).strict(),
+  /** Set phrases. */
+  phrases: z
+    .object({
+      /** A goodbye (case ignored). */
+      farewell: regex,
+      /** Greetings, backchannels, apologies (case ignored): what is left without them is the content. */
+      smallTalk: regex,
+      /** Marks not counted as content (a character class). */
+      smallTalkStrip: regex,
+    })
+    .strict()
+    .optional(),
   /** Reading what the owner said in a call: stop words, backchannels, laughter (barge-in). Needed by the voice conversation. */
   heard: z
     .object({

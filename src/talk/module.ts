@@ -48,6 +48,8 @@ export type HeardKind = UtteranceKind | 'dropped';
 
 /** A source of what goes with a reply (memory, notes). Notes of all sources are joined in order. */
 export type ContextSource = (said: string) => Promise<ReplyContext | undefined> | ReplyContext | undefined;
+/** The same for speaking first. */
+export type ProactiveSource = (kind: ProactiveKind) => Promise<ReplyContext | undefined> | ReplyContext | undefined;
 
 export interface TalkService {
   /** Making or saying a reply. */
@@ -61,6 +63,9 @@ export interface TalkService {
   /** Forget the conversation. */
   forget(): void;
   addContext(source: ContextSource): void;
+  addProactiveContext(source: ProactiveSource): void;
+  /** The conversation the model sees now (oldest first). */
+  readonly lines: readonly { role: 'user' | 'assistant'; text: string }[];
   /** How long she must be talked over before she stops, in the current mood (ms). */
   yieldMs(): { general: number; stopWord: number };
 }
@@ -68,7 +73,7 @@ export interface TalkService {
 declare module '@arklight/nimbi-kernel' {
   interface NimbiEvents {
     /** The owner finished an utterance and it was judged. duringSpeech: said while she talked. */
-    'brain.heard': { kind: HeardKind; text: string; durationMs: number; duringSpeech: boolean; laughed: boolean };
+    'brain.heard': { kind: HeardKind; text: string; durationMs: number; duringSpeech: boolean; laughed: boolean; via: 'voice' | 'text' };
     /** A reply (or speaking first) was said and recorded. */
     'brain.said': { said: string; proactive: boolean; move?: string; mood?: string; wait?: string; act?: string };
   }
@@ -113,13 +118,15 @@ export class TalkModule implements NimbiModule {
       settings: { ...settings, ...cfg },
     });
     const sources: ContextSource[] = [];
+    const proactiveSources: ProactiveSource[] = [];
     /** Laughter: noted with the next reply, and put into the conversation after she finishes talking. */
     const tone = { note: '', laughedWhileSpeaking: false };
-    const context = async (said: string): Promise<ReplyContext | undefined> => {
+    /** Joins what the sources give: notes in order, other fields from the last that has them. */
+    const merge = async (first: string, parts: (() => Promise<ReplyContext | undefined> | ReplyContext | undefined)[]) => {
       let out: ReplyContext = {};
-      let note = tone.note;
-      for (const s of sources) {
-        const c = await s(said);
+      let note = first;
+      for (const p of parts) {
+        const c = await p();
         if (!c) continue;
         note += c.note ?? '';
         out = { ...out, ...c };
@@ -127,6 +134,8 @@ export class TalkModule implements NimbiModule {
       out.note = note || undefined;
       return Object.values(out).some((v) => v !== undefined) ? out : undefined;
     };
+    const context = (said: string) => merge(tone.note, sources.map((s) => () => s(said)));
+    const proactiveContext = (kind: ProactiveKind) => merge('', proactiveSources.map((s) => () => s(kind)));
 
     const talker = new Talker({
       dialogue,
@@ -139,6 +148,7 @@ export class TalkModule implements NimbiModule {
       // when the owner is already talking again, she waits, unless in high spirits
       canStart: () => !(hearing.speaking && mood.value < b.talkOverMood),
       context,
+      proactiveContext,
       pauseAfter: (prev) => pauseAfter(prev, cfg.pauseMs, { trailingOff: words.trailingOff, clause: lang.sentences.clause }),
       onTurnDone: (e) => {
         // she was laughed at while talking: say so in the conversation once she is done
@@ -228,7 +238,7 @@ export class TalkModule implements NimbiModule {
       earlyText = null;
     });
     const done = (kind: HeardKind, text: string, durationMs: number, duringSpeech: boolean, laugh: boolean) => {
-      bus.emit('brain.heard', { kind, text, durationMs, duringSpeech, laughed: laugh });
+      bus.emit('brain.heard', { kind, text, durationMs, duringSpeech, laughed: laugh, via: 'voice' });
       talker.resume(); // a reply that waited while they talked
     };
     bus.on('hear.failed', ({ id, message, durationMs }) => {
@@ -311,6 +321,12 @@ export class TalkModule implements NimbiModule {
       addContext: (s) => {
         sources.push(s);
       },
+      addProactiveContext: (s) => {
+        proactiveSources.push(s);
+      },
+      get lines() {
+        return dialogue.lines.map((u) => ({ role: u.role, text: u.text }));
+      },
       yieldMs: () => ({ general: judge.needMs(false), stopWord: judge.needMs(true) }),
     };
     ctx.services.provide('talk', service);
@@ -343,7 +359,7 @@ export class TalkModule implements NimbiModule {
         if (!text) throw new Error('wants something to say');
         say(`owner (text) "${text}"`);
         tone.note = '';
-        bus.emit('brain.heard', { kind: 'turn', text, durationMs: 0, duringSpeech: false, laughed: false });
+        bus.emit('brain.heard', { kind: 'turn', text, durationMs: 0, duringSpeech: false, laughed: false, via: 'text' });
         talker.hear(text);
       },
     });

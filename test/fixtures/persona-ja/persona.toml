@@ -56,3 +56,23 @@ whoOther = "いまは「{cur}」。{owner}ではない。"
 whoOwner = "いまは{owner}。"
 laughed = "（笑った）"
 laughing = "笑いながら言った。"
+
+[initiative]
+judgeLine = "{who}: {text}"
+judgeUser = "相手"
+judgeSelf = "わたし"
+judgeHint = "（{sec}秒黙っている。{ignored}）"
+judgeIgnored = "無視された。"
+weakNote = "反応が薄い。"
+styleNote = "今回は{style}話す。"
+
+[[initiative.styles]]
+text = "続きで"
+weight = 1
+weakWeight = 0
+
+[[initiative.styles]]
+text = "候補から"
+weight = 1
+weakWeight = 1
+topics = true

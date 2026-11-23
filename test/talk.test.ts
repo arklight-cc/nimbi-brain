@@ -184,7 +184,7 @@ describe('the voice conversation', () => {
     expect(s.seen[0]!.messages.at(-1)!.text).toContain('ゲームしてた');
     s.sp.finish();
     expect(s.k.services.get('mood').value).toBe(0.4); // smug
-    expect(s.heard).toEqual([{ kind: 'turn', text: 'ゲームしてた', durationMs: 1000, duringSpeech: false, laughed: false }]);
+    expect(s.heard).toEqual([{ kind: 'turn', text: 'ゲームしてた', durationMs: 1000, duringSpeech: false, laughed: false, via: 'voice' }]);
     await s.k.stop();
   });
 
