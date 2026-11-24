@@ -156,3 +156,56 @@ describe('the conversation log', () => {
   });
 });
 
+
+describe('looking at memory by hand', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ now: new Date(2026, 10, 24, 22, 0) });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('log lists and shows conversations; memory extract --dry saves nothing, extract saves, show lists it', async () => {
+    const m = setup({ feelings: false, autoExtract: false }, undefined, (req) =>
+      req.schemaName !== 'memory_extraction'
+        ? {}
+        : {
+            events: [{ topic: 'ゲーム', origin: 'observed', daysAgo: 0, precision: 'exact', summary: '今日、ユーザーはゲームをした。', body: '', participants: [], activity: 'ゲーム', outcome: 'neutral', actor: 'user', details: [], quotes: [], open: false, openNote: '', turnFrom: 1, turnTo: 2 }],
+            facts: [],
+            characterFacts: [],
+            closed: [],
+            skipped: [],
+          },
+    );
+    await m.k.start();
+    const mem = m.memory();
+    vi.advanceTimersByTime(3000);
+    mem.heard({ text: 'ゲームしてた', kind: 'turn', source: 'voice', durationMs: 900 });
+    mem.heard({ text: 'こんにちは', kind: 'turn', source: 'text', durationMs: 0, speakerId: 'claude' });
+    vi.advanceTimersByTime(3000);
+    mem.said({ text: 'またゲーム？', interrupted: false, header: { move: 'tease', mood: 'smug' } });
+    const out: string[] = [];
+    const io = { out: (l: string) => out.push(l), err: (l: string) => out.push(`ERR ${l}`) };
+    const owner = { permissions: new Set(['memory'] as const) };
+    expect(await m.k.commands.exec('log list', owner, io)).toBe(0);
+    expect(out.at(-1)).toMatch(/^ {2}1\. 2026-11-24 \(Tue\) 22:00:02-22:00:06 \(about 1 min, 3 lines\) <- going on$/);
+    out.length = 0;
+    expect(await m.k.commands.exec('log', owner, io)).toBe(0);
+    expect(out.slice(1)).toEqual(['[22:00:02] owner "ゲームしてた"', '[22:00:03] Claude (text) "こんにちは"', '[22:00:06] her (tease, smug) "またゲーム？"']);
+    out.length = 0;
+    expect(await m.k.commands.exec('memory extract --dry', owner, io)).toBe(0);
+    expect(out).toContain('(only trying: nothing is saved)');
+    expect(out.some((l) => l.startsWith('  event ') && l.endsWith(' "ゲーム"'))).toBe(true);
+    expect(mem.store!.events()).toEqual([]);
+    out.length = 0;
+    expect(await m.k.commands.exec('memory extract', owner, io)).toBe(0);
+    expect(out).toContain('no embeddings or no model for memory, so nothing is organized');
+    expect(mem.store!.events().map((e) => e.topic)).toEqual(['ゲーム']);
+    out.length = 0;
+    expect(await m.k.commands.exec('memory show', owner, io)).toBe(0);
+    expect(out).toContain('    今日、ユーザーはゲームをした。');
+    expect(out).toContain('vectors to search by: none yet');
+    expect(await m.k.commands.exec('memory forget', owner, io)).toBe(1);
+    await m.k.stop();
+  });
+});

@@ -9,6 +9,7 @@ import { parseSection, z, type EmbedService, type ModuleContext, type NimbiModul
 import { speakers } from '../dialogue/dialogue.ts';
 import { personaTraits } from '../dialogue/prompt.ts';
 import { assessPendingCloseness, closenessBlock, stageIndexOf } from './closeness.ts';
+import { registerMemoryCommands } from './commands.ts';
 import { buildDiary, diaryBlock } from './diary.ts';
 import { extractPending, memoryWords, type ExtractReport, type MemoryWords } from './extract.ts';
 import { ConversationLog, type AssistantTurn, type UserTurn } from './log.ts';
@@ -251,10 +252,11 @@ export class MemoryModule implements NimbiModule {
     const log = this.log;
     const store = this.store;
     let runAll = () => {};
+    // shared with the memory command, so the same lines are never extracted twice at once
+    const lock = { busy: false };
     if (log && store && llm && words && cfg.autoExtract) {
       const w = words;
       const signal = this.ac.signal;
-      let running = false;
       /** The mid-term events past its limit (they go into long-term memory). */
       const overflow = () => {
         const sid = service.currentSession();
@@ -293,8 +295,8 @@ export class MemoryModule implements NimbiModule {
         }));
       /** all: vectors and organizing even when nothing new was extracted (at start and every minute: ended calls go into long-term memory). */
       const run = async (all: boolean) => {
-        if (running || signal.aborted) return;
-        running = true;
+        if (lock.busy || signal.aborted) return;
+        lock.busy = true;
         let added = false;
         try {
           const reports = await extractPending(w, llm, log, store, {
@@ -313,7 +315,7 @@ export class MemoryModule implements NimbiModule {
         } catch (e) {
           if (!signal.aborted) out.warn(`could not extract memories (trying again later): ${e instanceof Error ? e.message : String(e)}`);
         } finally {
-          running = false;
+          lock.busy = false;
         }
         // vectors for new events, ended calls organized, the mid-term's overflow into long-term memory (no model call when nothing to do)
         if (all || added || overflow().length > 0) await fillVectors();
@@ -371,6 +373,20 @@ export class MemoryModule implements NimbiModule {
       runAll = () => void run(true);
       out.info(`memory: ${memPath} (extracted when a conversation ends, or when ${cfg.extractChars} characters pile up${cfg.recall ? `; recalled before replying, mid-term up to ${cfg.midChars} characters` : ''})`);
     } else if (cfg.autoExtract && log && store && words && !llm) out.warn('memory: no model for extraction (llm), so nothing new is remembered');
+
+    registerMemoryCommands(ctx, {
+      log,
+      store,
+      words,
+      llm,
+      embed,
+      modelId,
+      names: settings.speakerNames,
+      extractChars: cfg.extractChars,
+      sessionGapMs: gapMs,
+      character: cfg.feelings ? personaTraits(persona, settings) : undefined,
+      lock,
+    });
 
     // a call ended (the owner left, goodbye): the next utterance starts a new conversation, and what is left goes into long-term memory now
     ctx.bus.on('brain.call-ended', ({ why }) => {

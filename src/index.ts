@@ -30,6 +30,7 @@ export * from './talk/talker.ts';
 export * from './talk/module.ts';
 export * from './memory/log.ts';
 export * from './memory/module.ts';
+export * from './memory/commands.ts';
 export * from './memory/sqlite.ts';
 export * from './memory/store.ts';
 export * from './memory/extract.ts';
