@@ -111,11 +111,6 @@ describe('recalling', () => {
     const owner = await m.sources[0]!('歯医者の話ってなに？');
     expect(owner?.memory).not.toContain('の内緒。');
     expect(owner?.secrets).toBeUndefined();
-    expect(owner?.note).toBeUndefined();
-    // she was stopped before it with someone else: the owner of the secret is told, once
-    other!.onSlip!('親知らず');
-    expect((await m.sources[0]!('ねえ'))?.note).toBe('たなかに歯医者を言いかけた。伝える。');
-    expect((await m.sources[0]!('ねえ'))?.note).toBeUndefined();
     await m.k.stop();
   });
 

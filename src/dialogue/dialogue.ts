@@ -56,11 +56,8 @@ export type Utterance =
  * topics: topic ideas; before the latest message.
  * relation: the relationship with who is talking (closeness stage and notes); after the persona.
  */
-/**
- * secrets: words of things someone asked to keep secret from the listener; she stops herself before one.
- * onSlip: told which word she was stopped before (so the person whose secret it was can be told).
- */
-export type ReplyContext = { earlier?: string; memory?: string; memoryAt?: 'system' | 'lastUser'; diary?: string; note?: string; topics?: string; relation?: string; secrets?: string[]; onSlip?: (word: string) => void };
+/** secrets: words of things someone asked to keep secret from the listener; she stops herself before one. */
+export type ReplyContext = { earlier?: string; memory?: string; memoryAt?: 'system' | 'lastUser'; diary?: string; note?: string; topics?: string; relation?: string; secrets?: string[] };
 
 /** Where a secret word starts in a sentence (the earliest), or -1. */
 export function secretAt(text: string, secrets: readonly string[]): number {
@@ -192,8 +189,6 @@ export class Dialogue {
         const hit = secrets.length && slip ? secretAt(t, secrets) : -1;
         if (hit >= 0) {
           full = true;
-          const word = secrets.find((k) => k && t.indexOf(k) === hit);
-          if (word) opts.context?.onSlip?.(word);
           yield { type: 'sentence' as const, text: `${t.slice(0, hit).trimEnd()}${slip}`, index: index++, ms: ms() };
           continue;
         }

@@ -400,8 +400,6 @@ export const personaSchema = z
         turnMore: z.string().default(''),
         /** Said where a secret was about to slip out (the rest of the reply is not said). Empty: no cutting. */
         slip: z.string().default(''),
-        /** Noted, the next time she talks with them, to the person whose secret she was stopped before: {to} {topic}. */
-        slipTell: z.string().default(''),
         /** With a greeting or a word on being called in: when they last talked ({ago}). Empty: not said. */
         lastTalk: z.string().default(''),
         /** The same when they have never talked. */
