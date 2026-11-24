@@ -4,7 +4,10 @@
  */
 import type { EmbedService, LlmProvider, ModuleContext } from '@arklight/nimbi-kernel';
 import { extractPending, type ExtractReport, type MemoryWords } from './extract.ts';
+import { mkdirSync, statSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import type { Backups } from './backup.ts';
+import { exportCounts, makeExport, readExport } from './exchange.ts';
 import type { ConversationLog, TurnRow } from './log.ts';
 import { organizeMemories, type OrganizeReport } from './organize.ts';
 import type { MemoryStore } from './store.ts';
@@ -80,6 +83,9 @@ export type MemoryCommandDeps = {
   backups: Backups;
   /** The open databases now. */
   current: () => { log: ConversationLog | null; store: MemoryStore | null };
+  /** Where exports go when no file is given. */
+  exportDir: string;
+  now: () => number;
 };
 
 const mb = (bytes: number) => `${(bytes / 1_048_576).toFixed(1)} MB`;
@@ -124,10 +130,10 @@ export function registerMemoryCommands(ctx: ModuleContext, d: MemoryCommandDeps)
 
   ctx.commands.register({
     name: 'memory',
-    usage: 'memory show [-n <events>] | extract [--dry] | organize | backup [<name>] | backups | restore <point>',
+    usage: 'memory show [-n <events>] | extract [--dry] | organize | backup [<name>] | backups | restore <point> | export [<file>] | import <file>',
     summary: 'look at memory, or extract and organize now',
     description:
-      'show: facts, guesses, what she said about herself, the merged memories, stories going on and recent events. extract: every conversation not extracted yet, now (--dry: only show what would be remembered), then vectors and organizing. organize: vectors and organizing only. backup: a backup point of the log and memory now (a name keeps it until removed by hand). backups: the points, newest first. restore: go back to a point (its number in backups, its id or its name) at the next start (restart); the state just before is kept as a point.',
+      'show: facts, guesses, what she said about herself, the merged memories, stories going on and recent events. extract: every conversation not extracted yet, now (--dry: only show what would be remembered), then vectors and organizing. organize: vectors and organizing only. backup: a backup point of the log and memory now (a name keeps it until removed by hand). backups: the points, newest first. restore: go back to a point (its number in backups, its id or its name) at the next start (restart); the state just before is kept as a point. export: the log and memory into one JSON file (every row, the vectors with their model; it holds the conversations as they were, so keep it private). import: replace the log and memory with an export at the next start (restart); the state just before is kept as a point.',
     permission: 'memory',
     options: [
       { name: 'events', short: 'n', value: true, summary: 'how many recent events show lists (default 20)' },
@@ -231,7 +237,26 @@ export function registerMemoryCommands(ctx: ModuleContext, d: MemoryCommandDeps)
         out(`goes back to ${p.id} at the next start: type restart (the state just before is kept as a point first)`);
         return;
       }
-      throw new Error(`wants show, extract, organize, backup, backups or restore, got "${sub}"`);
+      if (sub === 'export') {
+        const p2 = (n: number) => String(n).padStart(2, '0');
+        const t = new Date(d.now());
+        const name = `memory-${t.getFullYear()}${p2(t.getMonth() + 1)}${p2(t.getDate())}-${p2(t.getHours())}${p2(t.getMinutes())}${p2(t.getSeconds())}.json`;
+        const file = args[1] ? resolve(args[1]) : join(d.exportDir, name);
+        const x = makeExport(d.current().log, d.current().store, d.now());
+        mkdirSync(dirname(file), { recursive: true });
+        writeFileSync(file, JSON.stringify(x, null, 1));
+        out(`exported ${exportCounts(x)} to ${file} (${mb(statSync(file).size)}; it holds the conversations as they were: keep it private)`);
+        return;
+      }
+      if (sub === 'import') {
+        if (!args[1]) throw new Error('wants an export file');
+        const file = resolve(args[1]);
+        const x = readExport(file);
+        d.backups.requestImport(file);
+        out(`imports ${exportCounts(x)} at the next start: type restart (the log and memory now are kept as a point first, then replaced)`);
+        return;
+      }
+      throw new Error(`wants show, extract, organize, backup, backups, restore, export or import, got "${sub}"`);
     },
   });
 }

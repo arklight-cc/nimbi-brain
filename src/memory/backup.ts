@@ -116,6 +116,18 @@ export class Backups {
     writeFileSync(join(this.dir, 'restore.json'), JSON.stringify({ id: p.id }));
   }
 
+  /** Asks to import an export at the next start (a copy is kept here until then). */
+  requestImport(file: string): void {
+    mkdirSync(this.dir, { recursive: true });
+    copyFileSync(file, join(this.dir, 'import.json'));
+  }
+
+  /** The export to import now, if one was asked for (the caller removes the file once done). */
+  takeImport(): string | null {
+    const f = join(this.dir, 'import.json');
+    return existsSync(f) ? f : null;
+  }
+
   /** The point asked for (once; the request is removed). */
   takeRestore(): string | null {
     const f = join(this.dir, 'restore.json');

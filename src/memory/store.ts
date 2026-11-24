@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { migrate, openDb, type Db } from './sqlite.ts';
+import { migrate, openDb, type Db, dumpDb, loadDump, type DbDump } from './sqlite.ts';
 
 /**
  * Memory (memory.db): facts, events, how they are organized, the diary, and closeness.
@@ -735,6 +735,19 @@ export class MemoryStore {
       this.db.exec('ROLLBACK');
       throw e;
     }
+  }
+
+  /** The schema version this code makes (an export loads only into the same). */
+  static readonly schemaVersion = SCHEMA.length;
+
+  /** Every row, for an export. */
+  dump(): DbDump {
+    return dumpDb(this.db);
+  }
+
+  /** Loads an export into this database, which must be new and empty. */
+  load(d: DbDump): void {
+    loadDump(this.db, d);
   }
 
   /** A consistent copy of the whole database into a new file (works while it is in use). */

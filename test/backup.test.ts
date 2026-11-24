@@ -79,4 +79,49 @@ describe('backup points in the memory module', () => {
     await k.stop();
     expect(existsSync(join(dataRoot, 'brain.memory', 'backups', 'restore.json'))).toBe(false);
   });
+
+  it('export and import give back every row, and the vectors bit for bit', async () => {
+    const out: string[] = [];
+    const io = { out: (l: string) => out.push(l), err: (l: string) => out.push(`ERR ${l}`) };
+    // the first place: a log, an event with a vector, a merged memory, a diary day
+    const first = mkdtempSync(join(tmpdir(), 'memory-export-'));
+    let k = kernel(first);
+    await k.start();
+    const mem = k.services.get('memory');
+    vi.advanceTimersByTime(3000);
+    mem.heard({ text: '歯医者にいった', kind: 'turn', source: 'voice', durationMs: 500 });
+    mem.said({ text: 'えらいね', interrupted: false, header: { move: 'react', mood: 'happy' } });
+    const store = mem.store!;
+    const now = Date.now();
+    const id = store.addEvent(
+      { session_id: mem.log!.sessionId, origin: 'observed', occurred_at: now, occurred_precision: 'exact', summary: '今日、ユーザーは歯医者に行った。', body: '', participants: [], activity: '歯医者', outcome: 'neutral', actor: 'user', source_turn_from: 1, source_turn_to: 2, topic: '歯医者', details: ['痛かった'], quotes: [], open: false, open_note: null },
+      now,
+    );
+    store.registerModel('bge-m3@q8', 3, now);
+    const v = new Float32Array([0.1234567, -0.7654321, 1 / 3]);
+    store.putVectors('bge-m3@q8', [{ eventId: id, vec: v }]);
+    store.putDiary('2026-11-24', '歯医者の日。', 2, 10, now);
+    const file = join(first, 'out', 'memory.json');
+    expect(await k.commands.exec(`memory export ${file}`, owner, io)).toBe(0);
+    expect(out.at(-1)).toMatch(/^exported 1 conversations, 2 lines, 1 events, 0 merged memories, 1 diary days to .*memory\.json \(.* MB; it holds the conversations as they were: keep it private\)$/);
+    const before = { log: mem.log!.dump(), memory: store.dump() };
+    await k.stop();
+
+    // another place: asked, then imported at the next start
+    const second = mkdtempSync(join(tmpdir(), 'memory-import-'));
+    k = kernel(second);
+    await k.start();
+    expect(await k.commands.exec(`memory import ${file}`, owner, io)).toBe(0);
+    expect(out.at(-1)).toMatch(/^imports 1 conversations, 2 lines, 1 events, 0 merged memories, 1 diary days at the next start: type restart/);
+    expect(await k.commands.exec(`memory import ${join(second, 'nothing.json')}`, owner, io)).toBe(1);
+    await k.stop();
+    k = kernel(second);
+    await k.start();
+    const m2 = k.services.get('memory');
+    expect(m2.log!.dump()).toEqual(before.log);
+    expect(m2.store!.dump()).toEqual(before.memory);
+    expect([...m2.store!.vectors('bge-m3@q8').get(id)!]).toEqual([...v]);
+    expect(k.logs.recent().some((r) => /^importing 1 conversations.*\(the state just before is the point .*-before-import\)$/.test(r.msg))).toBe(true);
+    await k.stop();
+  });
 });

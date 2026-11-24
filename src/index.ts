@@ -32,6 +32,7 @@ export * from './memory/log.ts';
 export * from './memory/module.ts';
 export * from './memory/commands.ts';
 export * from './memory/backup.ts';
+export * from './memory/exchange.ts';
 export * from './memory/sqlite.ts';
 export * from './memory/store.ts';
 export * from './memory/extract.ts';

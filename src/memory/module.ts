@@ -4,12 +4,14 @@
  * made from that log in the background: extraction, then vectors and organizing. Both databases have the old bot's
  * tables, so its files open as they are. What goes with a reply is the recall module's (recallModule.ts).
  */
+import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseSection, z, type EmbedService, type ModuleContext, type NimbiModule } from '@arklight/nimbi-kernel';
 import { speakers } from '../dialogue/dialogue.ts';
 import { personaTraits } from '../dialogue/prompt.ts';
 import { assessPendingCloseness, closenessBlock, stageIndexOf } from './closeness.ts';
 import { Backups } from './backup.ts';
+import { exportCounts, readExport, type MemoryExport } from './exchange.ts';
 import { registerMemoryCommands } from './commands.ts';
 import { buildDiary, diaryBlock } from './diary.ts';
 import { extractPending, memoryWords, type ExtractReport, type MemoryWords } from './extract.ts';
@@ -142,6 +144,22 @@ export class MemoryModule implements NimbiModule {
         }
       }
     }
+    // an import asked for (memory import): the state just before is kept as a point, then new databases get the export
+    let importing: MemoryExport | null = null;
+    const importFile = backups.takeImport();
+    if (importFile) {
+      try {
+        importing = readExport(importFile);
+        const before = backups.createFromFiles({ log: logPath, memory: memPath }, { auto: 'before-import' });
+        for (const f of [logPath, memPath]) for (const ext of ['', '-wal', '-shm']) rmSync(f + ext, { force: true });
+        out.info(`importing ${exportCounts(importing)} (the state just before is the point ${before.id})`);
+      } catch (e) {
+        importing = null;
+        out.warn(`cannot import: ${e instanceof Error ? e.message : String(e)}`);
+      } finally {
+        rmSync(importFile, { force: true });
+      }
+    }
     if (cfg.saveLog) {
       try {
         this.log = await ConversationLog.open(logPath, { channelId: cfg.channelId, sessionGapMs: gapMs, now });
@@ -154,6 +172,16 @@ export class MemoryModule implements NimbiModule {
       this.store = await MemoryStore.open(memPath);
     } catch (e) {
       out.warn(`cannot open memory (going on without it): ${e instanceof Error ? e.message : String(e)}`);
+    }
+    if (importing) {
+      try {
+        if (importing.log && this.log) this.log.load(importing.log);
+        else if (importing.log) out.warn('the export has a conversation log, but the log is off (memory.saveLog): it was not imported');
+        if (importing.memory && this.store) this.store.load(importing.memory);
+        out.info('imported');
+      } catch (e) {
+        out.warn(`the import failed partway (the point before-import has the state before it): ${e instanceof Error ? e.message : String(e)}`);
+      }
     }
     /** An automatic point; a failure is only logged. */
     const autoPoint = (why: string) => {
@@ -425,6 +453,8 @@ export class MemoryModule implements NimbiModule {
       lock,
       backups,
       current: () => ({ log: this.log, store: this.store }),
+      exportDir: join(ctx.dataDir, 'exports'),
+      now,
     });
 
     // a call ended (the owner left, goodbye): the next utterance starts a new conversation, and what is left goes into long-term memory now
