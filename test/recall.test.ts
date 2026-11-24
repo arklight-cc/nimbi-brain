@@ -58,7 +58,7 @@ function setup(o: { extraction: (ids: number[]) => unknown; lines?: { id?: numbe
           if (req.schemaName === 'same_story') return { same: 1, reason: 'つづき' };
           if (req.schemaName === 'merged_memory') return { topic: 'まとめ', text: '歯医者は来週。前は今週だった。' };
           if (req.schemaName === 'diary_line') return { line: 'ユーザーは歯医者に行った。' };
-          if (req.schemaName === 'relation_change') return { change: 'closer', strength: 2, reason: '一緒に笑った', note: '話しやすくなってきた' };
+          if (req.schemaName === 'relation_change') return { change: 'closer', strength: 2, reason: '一緒に笑った', note: '話しやすくなってきた', profile: `・歯医者が苦手${'あ'.repeat(200)}` };
           return {};
         },
         listModels: async () => [],
@@ -187,6 +187,9 @@ describe('recalling', () => {
     const c = await m.sources[0]!('猫ってかわいいよね');
     expect(c?.diary).toContain('- 11月24日（火）・今日、前の通話: ユーザーは歯医者に行った。');
     expect(c?.relation).toContain('- わたしから見た関係: 話しやすくなってきた');
+    // who they are in her eyes, at most 150 characters
+    expect([...mem.store!.relationship('owner')!.profile]).toHaveLength(150);
+    expect(c?.relation).toMatch(/\n- わたしから見た.*: ・歯医者が苦手あ+\n/);
     expect(c?.memory).toContain('## 前に自分が言ったこと（自分の意見・好み）\n- 猫: 猫は世界の支配者');
     // topics: the story going on, offered once
     expect(mem.topics()).toBe('## 話題の候補（自分から話すときや、話題を変えるときに使ってよい。全部は言わない）\n- 11月24日に話した、続いている話: 歯医者（来週また行く）');

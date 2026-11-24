@@ -352,6 +352,10 @@ export const personaSchema = z
             daysSince: z.string(),
             /** {note}. */
             note: z.string(),
+            /** Who they are in her eyes: {name} {profile}. Empty: not given. */
+            profile: z.string().default(''),
+            /** In the look back, before there is one. */
+            noProfile: z.string().default(''),
             priority: z.string(),
             /** {stage} {note} {name} {record}. */
             request: z.string(),

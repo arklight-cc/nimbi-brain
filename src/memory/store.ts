@@ -168,11 +168,13 @@ const SCHEMA = [
      at         INTEGER NOT NULL,
      UNIQUE (person_id, session_id)
    );`,
+  `-- Who each person is, in her eyes (2026-11-25, the owner): short points, at most 150 characters, rewritten with closeness
+   ALTER TABLE relationship ADD COLUMN profile TEXT NOT NULL DEFAULT '';`,
 ];
 
 export type DiaryRow = { day: string; text: string; turnsTo: number; chars: number; builtAt: number };
 
-export type RelationRow = { personId: string; score: number; note: string; lastAt: number | null; updatedAt: number };
+export type RelationRow = { personId: string; score: number; note: string; profile: string; lastAt: number | null; updatedAt: number };
 
 export type MemoryRow = { kindId: string; kind: string; topic: string; text: string; eventIds: string[]; builtAt: number };
 
@@ -530,11 +532,11 @@ export class MemoryStore {
   relationship(personId: string): RelationRow | undefined {
     const r = this.db.prepare('SELECT * FROM relationship WHERE person_id = ?').get(personId) as Record<string, unknown> | undefined;
     if (!r) return undefined;
-    return { personId, score: Number(r.score), note: String(r.note), lastAt: r.last_at === null ? null : Number(r.last_at), updatedAt: Number(r.updated_at) };
+    return { personId, score: Number(r.score), note: String(r.note), profile: String(r.profile ?? ''), lastAt: r.last_at === null ? null : Number(r.last_at), updatedAt: Number(r.updated_at) };
   }
 
   /** Keeps a look back (rewrites the score and note, adds to the log). Nothing if that call was already looked back on (false). */
-  putRelationship(personId: string, e: { sessionId: string; change: string; delta: number; score: number; reason: string; note: string; lastAt: number }, now = Date.now()): boolean {
+  putRelationship(personId: string, e: { sessionId: string; change: string; delta: number; score: number; reason: string; note: string; profile?: string; lastAt: number }, now = Date.now()): boolean {
     if (this.relationAssessed(personId, e.sessionId)) return false;
     return this.transaction(() => {
       this.db
@@ -542,10 +544,10 @@ export class MemoryStore {
         .run(personId, e.sessionId, e.change, e.delta, e.score, e.reason, now);
       this.db
         .prepare(
-          `INSERT INTO relationship (person_id, score, note, last_at, updated_at) VALUES (?, ?, ?, ?, ?)
-           ON CONFLICT(person_id) DO UPDATE SET score = excluded.score, note = excluded.note, last_at = excluded.last_at, updated_at = excluded.updated_at`,
+          `INSERT INTO relationship (person_id, score, note, profile, last_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)
+           ON CONFLICT(person_id) DO UPDATE SET score = excluded.score, note = excluded.note, profile = excluded.profile, last_at = excluded.last_at, updated_at = excluded.updated_at`,
         )
-        .run(personId, e.score, e.note, e.lastAt, now);
+        .run(personId, e.score, e.note, e.profile ?? '', e.lastAt, now);
       return true;
     });
   }

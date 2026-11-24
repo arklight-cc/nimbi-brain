@@ -217,6 +217,7 @@ firstMeeting = "- この人とは、今回が初めての通話（前に話し�
 daysSince = "- 前にこの人と話したのは{days}日前。"
 # {note}: her note on the relationship
 note = "- わたしから見た関係: {note}"
+profile = "- わたしから見た{name}: {profile}"
 priority = "- この段階の話し方は、性格の指示より優先する。"
 # looking back: {stage} {note} {name} {record}
 request = "## いまの関係（段階: {stage}）\n前のメモ: {note}\n\n## 通話の記録（ユーザー = {name}）\n{record}"

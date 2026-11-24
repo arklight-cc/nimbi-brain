@@ -26,6 +26,8 @@ export const CLOSENESS_STEP = { up: [3, 6], down: [2, 4] } as const;
 /** After this many days without talking, a little down for the time (days). */
 const QUIET_DAYS = 14;
 const DAY = 86_400_000;
+/** The longest view of a person (2026-11-25, the owner: 150 characters). */
+export const PROFILE_CHARS = 150;
 
 /**
  * The relationship block for a reply. Someone not looked back on yet is at the first stage.
@@ -42,6 +44,7 @@ export function closenessBlock(w: MemoryWords, row: RelationRow | undefined, nam
     `- ${st.rule}`,
     ...met,
     ...(row?.note ? [fill(c.note, { note: row.note })] : []),
+    ...(row?.profile && c.profile ? [fill(c.profile, { name: name || c.nameUnknown, profile: row.profile })] : []),
     c.priority,
   ].join('\n');
 }
@@ -49,12 +52,13 @@ export function closenessBlock(w: MemoryWords, row: RelationRow | undefined, nam
 const SCHEMA = {
   type: 'object',
   additionalProperties: false,
-  required: ['change', 'strength', 'reason', 'note'],
+  required: ['change', 'strength', 'reason', 'note', 'profile'],
   properties: {
     change: { type: 'string', enum: ['closer', 'same', 'cooler'] },
     strength: { type: 'integer', enum: [1, 2] },
     reason: { type: 'string' },
     note: { type: 'string' },
+    profile: { type: 'string' },
   },
 } as const;
 
@@ -87,12 +91,12 @@ export async function assessCloseness(
   };
   const row = store.relationship(o.personId);
   const before = row?.score ?? 0;
-  const r = await llm.json<{ change: string; strength: number; reason: string; note: string }>({
+  const r = await llm.json<{ change: string; strength: number; reason: string; note: string; profile?: string }>({
     system: [{ text: textOf(w.persona, 'closeness'), stable: true }, ...(o.character ? [{ text: o.character, stable: true }] : [])],
     messages: [
       {
         role: 'user',
-        text: fill(c.request, { stage: stageOf(c.stages, before).name, note: row?.note || c.noNote, name: o.personName || w.m.user, record: turns.map(line).join('\n') }),
+        text: fill(c.request, { stage: stageOf(c.stages, before).name, note: row?.note || c.noNote, profile: row?.profile || c.noProfile || c.noNote, name: o.personName || w.m.user, record: turns.map(line).join('\n') }),
       },
     ],
     schemaName: 'relation_change',
@@ -115,10 +119,12 @@ export async function assessCloseness(
       .slice(0, 120) ||
     row?.note ||
     '';
+  // who they are in her eyes: at most PROFILE_CHARS (kept as it was when the answer has none)
+  const profile = [...String(r.profile ?? '').trim()].slice(0, PROFILE_CHARS).join('') || row?.profile || '';
   const reason = String(r.reason ?? '')
     .trim()
     .slice(0, 200);
-  if (!store.putRelationship(o.personId, { sessionId: o.sessionId, change, delta: score - before, score, reason, note, lastAt: at }, o.now)) return null;
+  if (!store.putRelationship(o.personId, { sessionId: o.sessionId, change, delta: score - before, score, reason, note, profile, lastAt: at }, o.now)) return null;
   return { personId: o.personId, sessionId: o.sessionId, change, delta: score - before, before, score, stage: stageOf(c.stages, score).name, note, reason };
 }
 
