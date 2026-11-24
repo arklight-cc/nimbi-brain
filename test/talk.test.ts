@@ -349,6 +349,19 @@ describe('the voice conversation', () => {
     await s.k.stop();
   });
 
+  it('move says a sentence with a delivery; talk says the long talk', async () => {
+    const s = await setup();
+    const out: string[] = [];
+    const io = { out: (l: string) => out.push(l), err: (l: string) => out.push(`ERR ${l}`) };
+    expect(await s.k.commands.exec('move tease またそれ？', owner, io)).toBe(0);
+    expect(s.sp.said()).toEqual(['またそれ？/tease']);
+    expect(await s.k.commands.exec('move shout あ', owner, io)).toBe(1);
+    expect(await s.k.commands.exec('talk', owner, io)).toBe(0);
+    expect(s.sp.said().slice(1)).toEqual(['ねえ、聞いて。', '夢を見たの。']);
+    expect(out).toEqual(['said it as tease', 'ERR move: wants a move (tease) and a sentence', 'saying 2 sentences']);
+    await s.k.stop();
+  });
+
   it('needs [heard] in the language pack', async () => {
     const lang = loadLang(join(fixtures, 'lang-ja'));
     expect(new Words(lang.heard!).matchStopWord('ちょっと待ってよ')).toEqual({ kind: 'command', word: 'ちょっと待って', rest: '', insist: false });

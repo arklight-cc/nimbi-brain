@@ -199,3 +199,27 @@ describe('talking in text', () => {
     expect(typingMs('あ'.repeat(200), () => 0)).toBe(15_000);
   });
 });
+
+describe('the dm command', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ now: new Date(2026, 10, 24, 22, 0) });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('makes up a DM from the owner: answered and logged, nothing typed, reacted or sent', async () => {
+    const m = setup({ やあ: '⟦react happy 🙂⟧\nやっほー。' });
+    await m.k.start();
+    const io = { out: () => {}, err: () => {} };
+    expect(await m.k.commands.exec('dm やあ', { permissions: new Set(['talk']) }, io)).toBe(0);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(m.s.sent).toEqual([]);
+    expect(m.s.typing).toBe(0);
+    expect(m.s.reacted).toEqual([]);
+    expect(m.dialogue.lines.map((l) => l.text)).toEqual(['やあ', 'やっほー。']);
+    expect(m.seen[0]!.messages.at(-1)!.text).not.toContain('絵文字を付けられる。');
+    expect(m.k.logs.recent().some((r) => r.msg.startsWith('her (DM') && r.msg.endsWith('"やっほー。"'))).toBe(true);
+    await m.k.stop();
+  });
+});

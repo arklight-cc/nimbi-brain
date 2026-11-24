@@ -134,6 +134,8 @@ export const personaSchema = z
       })
       .strict()
       .optional(),
+    /** For trying her out: a long talk (about 25 s) the talk command says, to try talking over her. */
+    check: z.object({ longTalk: z.array(z.string()).min(1) }).strict().optional(),
     /** Speaking first by DM: why, and how to begin (picked by code each time). Needed by the DM module. */
     dm: z
       .object({

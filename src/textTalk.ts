@@ -78,8 +78,11 @@ export const typicalDelay = (delays: number[]) => (delays.length ? [...delays].s
 
 const withNote = (c: ReplyContext | undefined, note: string): ReplyContext | undefined => (note ? { ...c, note: `${c?.note ?? ''}${note}` } : c);
 
-/** Where the conversation is going on now (with the message to react to). */
-type Place = { place: TextPlace; messageId: string };
+/**
+ * Where the conversation is going on now (with the message to react to). local: the dm command; the owner's
+ * message is made up, and what she writes is only logged (no reading time, typing, reactions or sending).
+ */
+type Place = { place: TextPlace; messageId: string; local?: boolean };
 
 export class TextTalkModule implements NimbiModule {
   readonly id = 'brain.text';
@@ -215,12 +218,12 @@ export class TextTalkModule implements NimbiModule {
         // even when she decides not to, nothing more until they write (at most two in a row)
         follow.spokeUp = true;
         if (!r.text.trim()) return void log(`  was going to send one more in ${label(at.place)}, but did not`);
-        if (!(await typeFor(at.place, r.text, ac.signal))) return;
+        if (!(at.local ? !ac.signal.aborted : await typeFor(at.place, r.text, ac.signal))) return;
         follow.ac = null;
         dialogue.record({ user: '', assistant: r.text, cut: false, header: r.header }, { assistant: keep(r.text, r.header) });
         ctx.bus.emit('brain.said', { said: r.text, proactive: true, move: r.header?.move, mood: r.header?.mood, wait: r.header?.wait, act: r.header?.act, via: 'text' });
         log(`her (${label(at.place)}, one more after ${Math.round(follow.sec)} s without an answer${r.header?.found ? `, ${r.header.move}, ${r.header.mood}` : ''}) "${r.text}"`);
-        await send(at.place, r.text);
+        if (!at.local) await send(at.place, r.text);
         pace.lastSentAt = Date.now();
       } catch (e) {
         if (!ac.signal.aborted) log(`could not make one more message in ${label(at.place)}: ${e instanceof Error ? e.message : String(e)}`);
@@ -247,20 +250,20 @@ export class TextTalkModule implements NimbiModule {
       state.pending = user;
       // maybe an invitation: if she joins, she writes join (if the owner is in no call, she tells them to join one first)
       const invited = callRequest?.test(user) ?? false;
-      const note = `${placeNote(at.place)}${t.reactionNote}${invited ? (voice()?.ownerChannel() ? t.callIn : t.callOut) : ''}`;
+      const note = `${placeNote(at.place)}${at.local ? '' : t.reactionNote}${invited ? (voice()?.ownerChannel() ? t.callIn : t.callOut) : ''}`;
       try {
         // the time to read (the reply is made meanwhile)
-        const read = pause(readMs(rnd), ac.signal);
+        const read = at.local ? Promise.resolve(true) : pause(readMs(rnd), ac.signal);
         const context = withNote(await talk.textContext(user), note);
         if (ac.signal.aborted) return;
         const [readDone, r] = await Promise.all([read, replyText(dialogue, user, { context, signal: ac.signal })]);
         if (!readDone || ac.signal.aborted) return;
         if (r.header?.emoji) {
           log(`  reacting in ${where}: ${r.header.emoji}`);
-          await text.react(at.messageId, at.place, r.header.emoji).catch((e: unknown) => log(`  cannot react: ${e instanceof Error ? e.message : String(e)}`));
+          if (!at.local) await text.react(at.messageId, at.place, r.header.emoji).catch((e: unknown) => log(`  cannot react: ${e instanceof Error ? e.message : String(e)}`));
         }
         // "typing..." while typing (a new message meanwhile makes it again, together)
-        if (r.text && !(await typeFor(at.place, r.text, ac.signal))) return;
+        if (r.text && !(at.local ? !ac.signal.aborted : await typeFor(at.place, r.text, ac.signal))) return;
         state.pending = '';
         state.ac = null;
         const userId = memory()?.takeUserId();
@@ -268,7 +271,7 @@ export class TextTalkModule implements NimbiModule {
         ctx.bus.emit('brain.said', { said: r.text, proactive: false, move: r.header?.move, mood: r.header?.mood, wait: r.header?.wait, act: r.header?.act, via: 'text' });
         log(r.text ? `her (${where}${r.header?.found ? `, ${r.header.move}, ${r.header.mood}` : ''}) "${r.text}"` : `her (${where}) (wrote no reply)`);
         if (r.text) {
-          await send(at.place, r.text);
+          if (!at.local) await send(at.place, r.text);
           pace.lastSentAt = Date.now();
         }
         if (r.header?.act === 'join') {
@@ -282,6 +285,18 @@ export class TextTalkModule implements NimbiModule {
         log(`could not make a reply in ${where}: ${e instanceof Error ? e.message : String(e)}`);
       }
     };
+
+    ctx.commands.register({
+      name: 'dm',
+      usage: 'dm <text>',
+      summary: 'make up a DM from the owner (her answer is only logged, not sent)',
+      permission: 'talk',
+      run: ({ args }) => {
+        const said = args.join(' ').trim();
+        if (!said) throw new Error('wants something to say');
+        void answer(said, { place: { kind: 'dm' }, messageId: '', local: true });
+      },
+    });
 
     // a channel: after a mention, everything the owner says there for a while
     const channelUntil = new Map<string, number>();

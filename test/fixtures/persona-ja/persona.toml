@@ -248,3 +248,6 @@ open = "- {date}に話した、続いている話: {topic}{note}"
 openNote = "（{note}）"
 # {kind} {date}
 quiet = "- しばらく出ていない話題: 「{kind}」（最後に話したのは{date}）"
+
+[check]
+longTalk = ["ねえ、聞いて。", "夢を見たの。"]

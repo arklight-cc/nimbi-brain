@@ -410,6 +410,37 @@ export class TalkModule implements NimbiModule {
         chat(text);
       },
     });
+    /** Says lines as they are, in one take (talking over her stops it as it stops a reply). */
+    const sayLines = async (lines: { text: string; move?: string }[]) => {
+      const take = speech.take();
+      for (const l of lines) await take.add({ text: l.text, move: l.move, style: l.move ? persona.delivery[l.move] : undefined });
+      await take.settled();
+    };
+    ctx.commands.register({
+      name: 'move',
+      usage: 'move <move> <text>',
+      summary: 'say a sentence with the delivery of a move (and its voice, if one is set for it)',
+      permission: 'control',
+      run: async ({ args, out }) => {
+        const [move = '', ...rest] = args;
+        const text = rest.join(' ').trim();
+        const moves = Object.keys(persona.delivery);
+        if (!persona.delivery[move] || !text) throw new Error(`wants a move (${moves.join(', ')}) and a sentence`);
+        await sayLines([{ text, move }]);
+        out(`said it as ${move}`);
+      },
+    });
+    ctx.commands.register({
+      name: 'talk',
+      summary: 'say a long talk (about 25 s); talk over her to try how she stops',
+      permission: 'control',
+      run: async ({ out }) => {
+        const lines = persona.check?.longTalk;
+        if (!lines) throw new Error('the persona has no [check] longTalk');
+        out(`saying ${lines.length} sentences`);
+        await sayLines(lines.map((text) => ({ text })));
+      },
+    });
     ctx.commands.register({
       name: 'claude',
       usage: 'claude <text>',
