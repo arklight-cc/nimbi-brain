@@ -64,8 +64,8 @@ export const memoryConfigSchema = z
   .strict();
 export type MemoryConfig = z.output<typeof memoryConfigSchema>;
 
-/** What the owner (or someone else in the call) said, to be kept. */
-export type HeardTurn = Omit<UserTurn, 'startedAt' | 'endedAt'> & { durationMs: number };
+/** What the owner (or someone else) said, to be kept. name: theirs as shown now (kept with their id). */
+export type HeardTurn = Omit<UserTurn, 'startedAt' | 'endedAt'> & { durationMs: number; name?: string };
 
 export interface MemoryService {
   /** The log (null when it is off or could not be opened). */
@@ -79,8 +79,8 @@ export interface MemoryService {
   heard(t: HeardTurn): void;
   /** Keeps something she said, and returns its number in the log. */
   said(t: AssistantTurn): number | undefined;
-  /** The log number of what the reply answers (the oldest, when several were answered together). Forgotten once taken. */
-  takeUserId(): number | undefined;
+  /** The log number of what the reply answers in a place (the oldest, when several were answered together). Forgotten once taken. */
+  takeUserId(place?: string): number | undefined;
   /** The conversation going on now (null when nobody has spoken for a while: it is over). */
   currentSession(): string | null;
   /** The mid-term: this call's events from lines no longer in the conversation the model sees, not yet in long-term memory. */
@@ -89,10 +89,12 @@ export interface MemoryService {
   modelId(): Promise<string | null>;
   /** The diary block for a reply: the last week, and days the question names. */
   diaryFor(ask: string): string;
-  /** Who she is talking to and how close they are, for the person who said this (the owner when unmarked). */
-  closenessFor(said: string): string | undefined;
-  /** The closeness stage with the owner (0: the most distant). */
-  stageIndex(): number;
+  /** Who she is talking to and how close they are, for the person who said this (the owner when unmarked), or for personId. */
+  closenessFor(said: string, personId?: string): string | undefined;
+  /** The closeness stage with someone (default: the owner; 0: the most distant). */
+  stageIndex(personId?: string): number;
+  /** Everyone she knows: speaker id -> name (the persona's speakerNames and the people met). */
+  names(): Record<string, string>;
   /** Topic candidates not offered yet in this run (empty when none). */
   topics(): string;
 }
@@ -231,7 +233,9 @@ export class MemoryModule implements NimbiModule {
       const talk = ctx.services.has('talk') ? ctx.services.get('talk') : null;
       return talk?.dialogue.lines.find((l) => l.id !== undefined)?.id ?? Number.POSITIVE_INFINITY;
     };
-    let pendingUserId: number | undefined;
+    /** Per place, the first line not answered yet. */
+    const pendingUserId = new Map<string, number>();
+    const MAIN = cfg.channelId;
     let tick = () => {};
     const speakerOf = speakers(lang).of;
     /** Topic candidates already offered (not offered again). */
@@ -250,10 +254,12 @@ export class MemoryModule implements NimbiModule {
       heard: (t) => {
         const id = save((l) => {
           const endedAt = now();
-          const { durationMs, ...rest } = t;
+          const { durationMs, name, ...rest } = t;
+          if (t.speakerId && name && t.speakerId !== cfg.ownerId) l.setPerson(t.speakerId, name);
           return l.addUser({ ...rest, speakerId: t.speakerId ?? cfg.ownerId, startedAt: endedAt - Math.round(durationMs), endedAt });
         });
-        if (id !== undefined && pendingUserId === undefined) pendingUserId = id;
+        const place = t.place ?? MAIN;
+        if (id !== undefined && !pendingUserId.has(place)) pendingUserId.set(place, id);
         tick();
       },
       said: (t) => {
@@ -261,9 +267,9 @@ export class MemoryModule implements NimbiModule {
         tick();
         return id;
       },
-      takeUserId: () => {
-        const id = pendingUserId;
-        pendingUserId = undefined;
+      takeUserId: (place = MAIN) => {
+        const id = pendingUserId.get(place);
+        pendingUserId.delete(place);
         return id;
       },
       currentSession: () => {
@@ -277,16 +283,17 @@ export class MemoryModule implements NimbiModule {
       },
       modelId,
       diaryFor: (ask) => (self.store && words ? diaryBlock(words, self.store.diary(), now(), ask) : ''),
-      closenessFor: (said) => {
+      closenessFor: (said, personId) => {
         if (!words) return undefined;
         const c = words.m.closeness;
         // a line marked with a name is that person's ([Claude]...); unmarked lines are the owner's
-        const name = speakerOf(said.split('\n').at(-1) ?? '');
+        const marked = speakerOf(said.split('\n').at(-1) ?? '');
+        const name = personId && personId !== cfg.ownerId ? (service.names()[personId] ?? marked) : marked;
         if (!cfg.closeness || !self.log || !self.store) {
           const who = name ?? settings.userName;
           return who ? fill(c.partner, { name: who }) : c.partnerUnknown;
         }
-        const id = name ? (Object.entries(settings.speakerNames).find(([, n]) => n === name)?.[0] ?? name) : cfg.ownerId;
+        const id = personId ?? (name ? (Object.entries(settings.speakerNames).find(([, n]) => n === name)?.[0] ?? self.log.personId(name) ?? name) : cfg.ownerId);
         // first meeting, or how many days: by when they last spoke before this call (no memory at all: first meeting; 2026-11-19)
         const sid = service.currentSession() ?? self.log.sessionId;
         const start = sid ? (self.log.turnsAfter(sid, 0)[0]?.started_at ?? now()) : now();
@@ -294,11 +301,12 @@ export class MemoryModule implements NimbiModule {
         const row = self.store.relationship(id);
         return closenessBlock(words, row, name ?? settings.userName, { firstMeeting: last === null && !row, daysSinceLast: last === null ? undefined : (start - last) / 86_400_000 });
       },
-      stageIndex: () => {
+      stageIndex: (personId = cfg.ownerId) => {
         const stages = words?.m.closeness.stages ?? [];
-        if (!cfg.closeness || !self.store || !stages.length) return 2;
-        return stageIndexOf(stages, self.store.relationship(cfg.ownerId)?.score ?? 0);
+        if (!cfg.closeness || !self.store || !stages.length) return personId === cfg.ownerId ? 2 : 0;
+        return stageIndexOf(stages, self.store.relationship(personId)?.score ?? 0);
       },
+      names: () => ({ ...settings.speakerNames, ...(self.log?.people() ?? {}) }),
       topics: () => {
         if (!self.store || !words) return '';
         const t = topicNotebook(words, self.store, { now: now(), exclude: usedTopics, random: this.random });
@@ -361,6 +369,8 @@ export class MemoryModule implements NimbiModule {
       /** all: vectors and organizing even when nothing new was extracted (at start and every minute: ended calls go into long-term memory). */
       const run = async (all: boolean) => {
         if (lock.busy || signal.aborted) return;
+        // conversations gone quiet elsewhere (a DM, a channel) end, so they are remembered like an ended call
+        if (all) for (const id of log.endIdle().filter((id) => id !== log.sessionId)) out.info(`a conversation elsewhere went quiet (${id}); remembering it`);
         lock.busy = true;
         let added = false;
         try {
@@ -373,7 +383,7 @@ export class MemoryModule implements NimbiModule {
             holdLastTopic: true,
             character: cfg.feelings ? personaTraits(persona, settings) : undefined,
             // lines of people other than the owner go to the extraction model under their names
-            names: settings.speakerNames,
+            names: service.names(),
           });
           for (const r of reports) out.info(describeExtract(r));
           added = reports.some((r) => r.events.length > 0);
@@ -387,7 +397,7 @@ export class MemoryModule implements NimbiModule {
         // the diary: ended calls' days, made again from that day's raw conversation (no model call without new lines)
         if (all && !signal.aborted) {
           try {
-            const r = await buildDiary(w, llm, log, store, { exclude: service.currentSession(), signal, now: now(), names: settings.speakerNames });
+            const r = await buildDiary(w, llm, log, store, { exclude: service.currentSession(), signal, now: now(), names: service.names() });
             for (const b of r.built) out.info(`wrote the diary (${b.day}, from ${b.chars} characters): ${b.text}`);
           } catch (e) {
             if (!signal.aborted) out.warn(`cannot write the diary (trying again later): ${e instanceof Error ? e.message : String(e)}`);
@@ -399,14 +409,14 @@ export class MemoryModule implements NimbiModule {
             const rs = await assessPendingCloseness(w, llm, log, store, {
               ownerId: cfg.ownerId,
               ownerName: settings.userName,
-              names: settings.speakerNames,
+              names: service.names(),
               character: personaTraits(persona, settings),
               exclude: service.currentSession(),
               signal,
               now: now(),
             });
             for (const r of rs) {
-              const who = r.personId === cfg.ownerId ? 'the owner' : (settings.speakerNames[r.personId] ?? r.personId);
+              const who = r.personId === cfg.ownerId ? 'the owner' : (service.names()[r.personId] ?? r.personId);
               out.info(`closeness (${who}): ${r.change === 'closer' ? 'closer' : r.change === 'cooler' ? 'cooler' : 'the same'} ${Math.round(r.before)} -> ${Math.round(r.score)} (${r.stage}). ${r.reason}`);
             }
           } catch (e) {
@@ -461,7 +471,7 @@ export class MemoryModule implements NimbiModule {
     ctx.bus.on('brain.call-ended', ({ why }) => {
       if (!self.log?.sessionId) return;
       self.log.endSession();
-      pendingUserId = undefined;
+      pendingUserId.delete(MAIN);
       out.info(`the conversation ends (${why}); what is left of it goes into long-term memory`);
       runAll();
     });

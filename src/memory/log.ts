@@ -145,6 +145,12 @@ export class ConversationLog {
     return (this.db.prepare('SELECT name FROM people WHERE id = ?').get(id) as { name: string } | undefined)?.name ?? null;
   }
 
+  /** Everyone known: id -> the name shown last. */
+  people(): Record<string, string> {
+    const rows = this.db.prepare('SELECT id, name FROM people').all() as { id: string; name: string }[];
+    return Object.fromEntries(rows.map((r) => [r.id, r.name]));
+  }
+
   /** The id of whoever has this name now (the latest, when several had it), or null. */
   personId(name: string): string | null {
     return (this.db.prepare('SELECT id FROM people WHERE name = ? ORDER BY updated_at DESC LIMIT 1').get(name) as { id: string } | undefined)?.id ?? null;
