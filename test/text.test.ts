@@ -97,6 +97,22 @@ describe('talking in text', () => {
     await t.k.stop();
   });
 
+  it('after a goodbye one more comes less often (half the chance)', async () => {
+    // the test persona's chance is 1.2% for the second message, 0.6% for the third; dice of 0.004:
+    // after a goodbye (0.6%, then 0.3%) one more; otherwise (1.2%, 0.6%, then 0.3%) two more
+    const replies = { おやすみ: '⟦react neutral⟧\nおやすみー。', ゲーム: '⟦react neutral⟧\nまたゲーム？', もう1通: '⟦react neutral⟧\n明日も来てよね。' };
+    const t = setup(replies, { random: 0.004, config: { follow: false } });
+    await t.k.start();
+    t.msg('じゃあおやすみ');
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(t.s.sent).toEqual(['DM: おやすみー。', 'DM: 明日も来てよね。']);
+    t.s.sent.length = 0;
+    t.msg('ゲームしてた');
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(t.s.sent).toEqual(['DM: またゲーム？', 'DM: 明日も来てよね。', 'DM: 明日も来てよね。']);
+    await t.k.stop();
+  });
+
   it('one more message, made anew, and another, until the dice or max say stop; each recorded', async () => {
     // the test persona's chance is about 1% and halves each time; dice of 0.001 say yes until max (4 in a row)
     const t = setup({ ゲーム: '⟦tease smug⟧\nまたゲーム？', もう1通: '⟦react neutral⟧\nほんと好きだね。' }, { random: 0.001, config: { follow: false } });
@@ -326,7 +342,7 @@ describe('talking with others', () => {
 
 describe('one more message', () => {
   it('the chance: closeness and high spirits raise it; halved with each in a row; none past max', () => {
-    const w = { bias: -0.3, closeness: 0.3, mood: 3, decay: 0.5, max: 4 };
+    const w = { bias: -0.3, closeness: 0.3, mood: 3, decay: 0.5, max: 4, goodbye: 0.5 };
     const at = (o: { stage?: number; mood?: number; sent?: number }) => Math.round(moreChance(w, { stage: 2, mood: 0.3, moodBase: 0.3, sent: 1, ...o }) * 100);
     expect([1, 2, 3].map((sent) => at({ sent }))).toEqual([57, 29, 14]);
     expect(at({ sent: 4 })).toBe(0);

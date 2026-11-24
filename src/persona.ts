@@ -181,7 +181,7 @@ export const personaSchema = z
         /**
          * One more message right after hers, made anew, as people write in bursts (textTalk.ts moreChance):
          *   P = 1 / (1 + e^-(bias + closeness·stage + mood·(mood - mood base))) × decay^(messages so far - 1)
-         * and no more than max messages in a row.
+         * (× goodbye after a goodbye) and no more than max messages in a row.
          */
         more: z
           .object({
@@ -190,6 +190,8 @@ export const personaSchema = z
             mood: z.number().default(3),
             decay: z.number().min(0).max(1).default(0.5),
             max: z.number().int().positive().default(4),
+            /** After a goodbye a word or two more still comes, less often (2026-11-25, the owner). */
+            goodbye: z.number().min(0).max(1).default(0.5),
           })
           .strict()
           .default({}),

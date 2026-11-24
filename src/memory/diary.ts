@@ -62,24 +62,25 @@ export type DiaryReport = { built: { day: string; text: string; chars: number }[
 
 /**
  * Writes again, from that day's raw conversation, each day with lines not in the diary yet.
- * exclude: the call going on (written once it ends); its lines go into no day.
+ * exclude: the conversations going on (written once they end); their lines go into no day.
  */
 export async function buildDiary(
   w: MemoryWords,
   llm: LlmProvider,
   log: ConversationLog,
   store: MemoryStore,
-  opts: { exclude?: string | null; startHour?: number; signal?: AbortSignal; now?: number; names?: SpeakerNames } = {},
+  opts: { exclude?: string | null | readonly string[]; startHour?: number; signal?: AbortSignal; now?: number; names?: SpeakerNames } = {},
 ): Promise<DiaryReport> {
   const report: DiaryReport = { built: [] };
+  const going = new Set(typeof opts.exclude === 'string' ? [opts.exclude] : (opts.exclude ?? []));
   const startHour = opts.startHour ?? DIARY_DAY_START_HOUR;
   const done = Math.max(0, ...store.diary().map((r) => r.turnsTo));
-  const fresh = log.turnsSince(done).filter((t) => usable(t) && t.session_id !== opts.exclude);
+  const fresh = log.turnsSince(done).filter((t) => usable(t) && !going.has(t.session_id));
   const days = [...new Set(fresh.map((t) => diaryDay(t.started_at, startHour)))].sort();
   for (const day of days) {
     if (opts.signal?.aborted) break;
     const from = diaryDayStart(day, startHour);
-    const turns = log.turnsBetween(from, from + DAY).filter((t) => usable(t) && t.session_id !== opts.exclude);
+    const turns = log.turnsBetween(from, from + DAY).filter((t) => usable(t) && !going.has(t.session_id));
     if (!turns.length) continue;
     const src = sourceText(w, turns, opts.names);
     // on days someone other than the owner spoke, the rule about naming them (days with the owner alone are as before)

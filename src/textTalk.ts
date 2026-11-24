@@ -20,7 +20,7 @@ import { join } from 'node:path';
 import { parseSection, z, type ModuleContext, type NimbiModule, type TextAuthor, type TextPlace, type TextService } from '@arklight/nimbi-kernel';
 import { speakers, type Dialogue, type Proactive, type ReplyContext } from './dialogue/dialogue.ts';
 import type { Header } from './dialogue/header.ts';
-import { speakScore } from './initiative.ts';
+import { isFarewell, speakScore } from './initiative.ts';
 import { sigmoid } from './liveliness.ts';
 import type { Persona } from './persona.ts';
 import { fill } from './text.ts';
@@ -64,9 +64,9 @@ export function typingMs(text: string, rnd: () => number = Math.random): number 
 type MoreWeights = NonNullable<Persona['text']>['more'];
 
 /** The chance to write one more message right after hers (sent: messages in a row so far, at least 1). */
-export function moreChance(w: MoreWeights, o: { stage: number; mood: number; moodBase: number; sent: number }): number {
+export function moreChance(w: MoreWeights, o: { stage: number; mood: number; moodBase: number; sent: number; goodbye?: boolean }): number {
   if (o.sent >= w.max) return 0;
-  return sigmoid(w.bias + w.closeness * o.stage + w.mood * (o.mood - o.moodBase)) * w.decay ** (o.sent - 1);
+  return sigmoid(w.bias + w.closeness * o.stage + w.mood * (o.mood - o.moodBase)) * w.decay ** (o.sent - 1) * (o.goodbye ? w.goodbye : 1);
 }
 
 /** The chance she winds the talk down at the n-th reply of the day (n from 1). */
@@ -227,10 +227,10 @@ export class TextTalkModule implements NimbiModule {
      * After a message of hers: dice decide whether she writes one more, made anew; again after that, less likely
      * each time. A message from the owner (it aborts ac) ends it. Gives the last header (for the wait).
      */
-    const burst = async (c: Conv, who: TextAuthor, at: Place, ac: AbortController, last: Header | undefined): Promise<Header | undefined> => {
+    const burst = async (c: Conv, who: TextAuthor, at: Place, ac: AbortController, last: Header | undefined, goodbye = false): Promise<Header | undefined> => {
       for (let sent = 1; ; sent++) {
         if (overLimit(who)) return last;
-        const p = moreChance(t.more, { stage: stageIndex(who), mood: moodNow(), moodBase: persona.mood.base, sent });
+        const p = moreChance(t.more, { stage: stageIndex(who), mood: moodNow(), moodBase: persona.mood.base, sent, goodbye });
         const pct = `${Math.round(p * 100)}%`;
         if (rnd() >= p) {
           if (p > 0) log(`  not writing more (${pct})`);
@@ -399,12 +399,13 @@ export class TextTalkModule implements NimbiModule {
           if (!(await presence()?.joinOwner(`called in ${where}`, { arrive: true }))) log('  said she would join, but the owner is in no call');
           return;
         }
-        // maybe one more, and another (a new message ends it); not while winding down
+        // maybe one more, and another (a new message ends it); not while winding down; after a goodbye less often
         let last = r.header;
+        const goodbye = (!!lang.phrases && isFarewell(said, lang.phrases)) || r.header?.wait === 'none';
         if (r.text && !windDown) {
           const more = new AbortController();
           state.ac = more;
-          last = await burst(c, from, at, more, r.header).catch((e: unknown) => {
+          last = await burst(c, from, at, more, r.header, goodbye).catch((e: unknown) => {
             if (!more.signal.aborted) log(`could not make one more message in ${where}: ${e instanceof Error ? e.message : String(e)}`);
             return r.header;
           });

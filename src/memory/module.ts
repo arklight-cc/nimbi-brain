@@ -397,7 +397,9 @@ export class MemoryModule implements NimbiModule {
         // the diary: ended calls' days, made again from that day's raw conversation (no model call without new lines)
         if (all && !signal.aborted) {
           try {
-            const r = await buildDiary(w, llm, log, store, { exclude: service.currentSession(), signal, now: now(), names: service.names() });
+            // not the conversations going on, in any place (2026-11-25: a channel's talk wrote the day again every minute)
+            const going = [...log.openSessions(), service.currentSession()].filter((id): id is string => !!id);
+            const r = await buildDiary(w, llm, log, store, { exclude: going, signal, now: now(), names: service.names() });
             for (const b of r.built) out.info(`wrote the diary (${b.day}, from ${b.chars} characters): ${b.text}`);
           } catch (e) {
             if (!signal.aborted) out.warn(`cannot write the diary (trying again later): ${e instanceof Error ? e.message : String(e)}`);

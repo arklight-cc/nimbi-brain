@@ -128,6 +128,11 @@ export class ConversationLog {
     return this.open.get(this.o.channelId)?.lastAt ?? null;
   }
 
+  /** The conversations going on now, in every place. */
+  openSessions(): string[] {
+    return [...this.open.values()].map((s) => s.id);
+  }
+
   /** The current conversation in a place (null when none goes on there). */
   sessionIn(place: string): string | null {
     return this.open.get(place)?.id ?? null;
