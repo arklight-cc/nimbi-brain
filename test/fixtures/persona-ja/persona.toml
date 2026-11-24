@@ -83,6 +83,7 @@ byeNote = "お別れなら bye と書く。"
 holdNote = "お別れなら引き止める。"
 
 [text]
+windDownNote = "そろそろ切り上げる。"
 dmNote = "DM で話している。"
 channelNote = "#{where} で話している。"
 reactionNote = "絵文字を付けられる。"

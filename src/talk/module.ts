@@ -77,8 +77,10 @@ export interface TalkService {
    * owner ([persona] speakerNames; the claude command): kept under their id, and marked with their name for the reply.
    */
   chat(text: string, from?: string): void;
-  /** The one conversation, shared by voice and text. */
+  /** The main conversation: the call and the owner's DMs. */
   readonly dialogue: Dialogue;
+  /** Another conversation with the same model and persona (a DM with someone else, a channel). */
+  newDialogue(): Dialogue;
   /** The conversation the model sees now (oldest first). */
   readonly lines: readonly { role: 'user' | 'assistant'; text: string }[];
   /** How long she must be talked over before she stops, in the current mood (ms). */
@@ -129,11 +131,13 @@ export class TalkModule implements NimbiModule {
     const say = (m: string) => log.info(m);
     const memory = ctx.services.has('memory') ? ctx.services.get('memory') : undefined;
 
-    const dialogue = new Dialogue(ctx.services.get('llm').forRole('dialogue'), {
-      persona,
-      lang,
-      settings: { ...settings, ...cfg },
-    });
+    const makeDialogue = () =>
+      new Dialogue(ctx.services.get('llm').forRole('dialogue'), {
+        persona,
+        lang,
+        settings: { ...settings, ...cfg },
+      });
+    const dialogue = makeDialogue();
     const sources: ContextSource[] = [];
     const proactiveSources: ProactiveSource[] = [];
     /** Laughter: noted with the next reply, and put into the conversation after she finishes talking. */
@@ -363,6 +367,7 @@ export class TalkModule implements NimbiModule {
       proactiveContext,
       chat: (text, from) => chat(text, from),
       dialogue,
+      newDialogue: makeDialogue,
       get lines() {
         return dialogue.lines.map((u) => ({ role: u.role, text: u.text }));
       },

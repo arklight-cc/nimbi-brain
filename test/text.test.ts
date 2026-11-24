@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Kernel, type LlmRequest, type NimbiModule, type TextPlace } from '@arklight/nimbi-kernel';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { Dialogue, loadLang, loadPersona, MemoryModule, PersonaModule, moreChance, readMs, TextTalkModule, typicalDelay, typingMs } from '../src/index.ts';
+import { Dialogue, loadLang, loadPersona, MemoryModule, PersonaModule, moreChance, readMs, TextTalkModule, typicalDelay, typingMs, windDownChance } from '../src/index.ts';
 
 const fixtures = join('test', 'fixtures');
 const persona = loadPersona(join(fixtures, 'persona-ja'));
@@ -32,7 +32,10 @@ function setup(replies: Record<string, string>, o: { score?: string; random?: nu
     listModels: async () => [],
   };
   const settings = { name: '', userName: '', extraPrompt: '', through: true, proactive: true, maxOutputTokens: 200, minSentenceChars: 0, splitFirstClause: false, minClauseChars: 3, maxSentences: 0, historyChars: 2500, historyDropChars: 0 };
-  const dialogue = new Dialogue(llm, { persona, lang, settings, now: () => new Date(2026, 10, 24, 22, 0) });
+  const make = () => new Dialogue(llm, { persona, lang, settings, now: () => new Date(2026, 10, 24, 22, 0) });
+  const dialogue = make();
+  /** The other conversations made (a DM with someone else, a channel), in order. */
+  const others: Dialogue[] = [];
   const s = { sent: [] as string[], typing: 0, reacted: [] as string[], chats: [] as string[], joins: [] as string[], channel: null as string | null, owner: null as string | null };
   const k = new Kernel({ config: { persona: { dir: join(fixtures, 'persona-ja'), langDir: join(fixtures, 'lang-ja') }, text: o.config ?? {} }, dataRoot: mkdtempSync(join(tmpdir(), 'text-')) });
   k.add(
@@ -40,6 +43,11 @@ function setup(replies: Record<string, string>, o: { score?: string; random?: nu
     new TextTalkModule({ random: () => o.random ?? 0.5 }),
     provider('talk', {
       dialogue,
+      newDialogue: () => {
+        const d = make();
+        others.push(d);
+        return d;
+      },
       get lines() {
         return dialogue.lines.map((u) => ({ role: u.role, text: u.text }));
       },
@@ -61,8 +69,8 @@ function setup(replies: Record<string, string>, o: { score?: string; random?: nu
     provider('voice', { get channelId() { return s.channel; }, ownerChannel: () => s.owner }),
     provider('presence', { joinOwner: async (why: string) => (s.joins.push(why), s.owner !== null), leave: () => {} }),
   );
-  const msg = (text: string, place: TextPlace = DM, mentioned = false, id = 'm1') => k.bus.emit('text.message', { id, place, text, mentioned, from: OWNER });
-  return { k, s, seen, msg, dialogue };
+  const msg = (text: string, place: TextPlace = DM, mentioned = false, id = 'm1', from = OWNER) => k.bus.emit('text.message', { id, place, text, mentioned, from });
+  return { k, s, seen, msg, dialogue, others };
 }
 
 describe('talking in text', () => {
@@ -149,7 +157,9 @@ describe('talking in text', () => {
     expect(t.s.sent).toEqual([]);
     t.msg('', CH, true);
     await vi.advanceTimersByTimeAsync(20_000);
-    expect(t.dialogue.lines[0]!.text).toBe('（呼ばれた）');
+    // a channel is a conversation of its own
+    expect(t.dialogue.lines).toEqual([]);
+    expect(t.others[0]!.lines[0]!.text).toBe('（呼ばれた）');
     expect(t.seen[0]!.messages.at(-1)!.text).toContain('#general で話している。');
     t.msg('それでさ', CH);
     await vi.advanceTimersByTimeAsync(20_000);
@@ -267,6 +277,50 @@ describe('the dm command', () => {
     expect(m.seen[0]!.messages.at(-1)!.text).not.toContain('絵文字を付けられる。');
     expect(m.k.logs.recent().some((r) => r.msg.startsWith('her (DM') && r.msg.endsWith('"やっほー。"'))).toBe(true);
     await m.k.stop();
+  });
+});
+
+describe('talking with others', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ now: new Date(2026, 10, 24, 22, 0) });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+  const TANAKA = { id: 'u2', name: 'たなか', owner: false };
+
+  it('a DM from someone else: its own conversation, their name marked, the answer sent to them', async () => {
+    const t = setup({}, { config: { follow: false } });
+    await t.k.start();
+    t.msg('やっほー', { kind: 'dm', userId: 'u2' }, false, 'm2', TANAKA);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(t.s.sent).toEqual(['DM: ふーん。']);
+    expect(t.dialogue.lines).toEqual([]);
+    expect(t.others[0]!.lines.map((l) => l.text)).toEqual(['［たなか］やっほー', 'ふーん。']);
+    await t.k.stop();
+  });
+
+  it('25 replies a day to each: winding down near the end, then no answer', async () => {
+    const t = setup({}, { config: { follow: false, perDay: 3, windDownFrom: 2 } });
+    await t.k.start();
+    for (let i = 0; i < 4; i++) {
+      t.msg(`ねえ${i}`, { kind: 'dm', userId: 'u2' }, false, `m${i}`, TANAKA);
+      await vi.advanceTimersByTimeAsync(20_000);
+    }
+    expect(t.s.sent).toHaveLength(3);
+    // the second reply has a 50% chance to wind down (the dice say 0.5: no), the third 100%
+    expect(t.seen.map((r) => r.messages.at(-1)!.text.includes('そろそろ切り上げる。'))).toEqual([false, false, true]);
+    // the owner is not limited
+    for (let i = 0; i < 4; i++) {
+      t.msg(`ねえ${i}`);
+      await vi.advanceTimersByTimeAsync(20_000);
+    }
+    expect(t.s.sent).toHaveLength(7);
+    await t.k.stop();
+  });
+
+  it('the wind-down chance rises to 1 at the limit', () => {
+    expect([19, 20, 21, 25, 26].map((n) => Math.round(windDownChance(n, 20, 25) * 100))).toEqual([0, 17, 33, 100, 100]);
   });
 });
 

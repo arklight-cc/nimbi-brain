@@ -7,12 +7,18 @@
  * - An invitation to a call: the reply decides (join in the header), she joins the owner's call.
  * - The owner stops answering: after the header's wait, a judge (follow-judge.md) scores whether one more
  *   message is natural; at most one, then she waits for them. Not sooner than 1.5 times their usual pace.
+ * - Anyone in the server (as far as the driver lets them through; 2026-11-25): a DM with someone, and a
+ *   channel, are conversations of their own (the owner's DMs share the call's). Lines of people other than the
+ *   owner are marked with their name. Each of them gets at most perDay replies a day; from windDownFrom on she
+ *   tends to wind the talk down (a note, more likely the nearer the limit), past it she does not answer.
  * - One message is short; right after it, dice decide whether she writes one more, made anew (moreChance:
  *   less likely with each in a row), as people write in bursts (2026-11-25, the owner's idea). A message
  *   from the owner stops the burst.
  */
-import { parseSection, z, type ModuleContext, type NimbiModule, type TextPlace, type TextService } from '@arklight/nimbi-kernel';
-import type { Dialogue, Proactive, ReplyContext } from './dialogue/dialogue.ts';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { parseSection, z, type ModuleContext, type NimbiModule, type TextAuthor, type TextPlace, type TextService } from '@arklight/nimbi-kernel';
+import { speakers, type Dialogue, type Proactive, type ReplyContext } from './dialogue/dialogue.ts';
 import type { Header } from './dialogue/header.ts';
 import { speakScore } from './initiative.ts';
 import { sigmoid } from './liveliness.ts';
@@ -37,6 +43,10 @@ export const textTalkConfigSchema = z
      */
     followChance: perStage.default([0.4, 0.7, 0.9, 1]),
     followWaitScale: perStage.default([1.5, 1.2, 1, 0.8]),
+    /** Replies a day to each person other than the owner (the model costs); 0: none. */
+    perDay: z.number().int().nonnegative().default(25),
+    /** From this many replies on she tends to wind the talk down (chance rising to 1 at perDay). */
+    windDownFrom: z.number().int().nonnegative().default(20),
   })
   .strict();
 export type TextTalkConfig = z.output<typeof textTalkConfigSchema>;
@@ -57,6 +67,12 @@ type MoreWeights = NonNullable<Persona['text']>['more'];
 export function moreChance(w: MoreWeights, o: { stage: number; mood: number; moodBase: number; sent: number }): number {
   if (o.sent >= w.max) return 0;
   return sigmoid(w.bias + w.closeness * o.stage + w.mood * (o.mood - o.moodBase)) * w.decay ** (o.sent - 1);
+}
+
+/** The chance she winds the talk down at the n-th reply of the day (n from 1). */
+export function windDownChance(n: number, from: number, perDay: number): number {
+  if (n < from) return 0;
+  return Math.min(1, (n - from + 1) / Math.max(1, perDay - from + 1));
 }
 
 /** Waits; false when the signal stopped it. */
@@ -97,6 +113,12 @@ const withNote = (c: ReplyContext | undefined, note: string): ReplyContext | und
  */
 type Place = { place: TextPlace; messageId: string; local?: boolean };
 
+/** One conversation: its place in the log (absent: the main one) and its own record and reply state. */
+type Conv = { key?: string; dialogue: Dialogue; state: { ac: AbortController | null; pending: string } };
+
+/** The owner, when the driver does not say who wrote (the dm command, older drivers). */
+const OWNER: TextAuthor = { id: '', name: '', owner: true };
+
 /** A text service that sends nowhere (no text driver; the dm command still works, its answers are only logged). */
 const nowhere: TextService = { maxLength: 1900, send: async () => {}, typing: async () => {}, react: async () => {} };
 
@@ -128,14 +150,49 @@ export class TextTalkModule implements NimbiModule {
     const voice = () => (ctx.services.has('voice') ? ctx.services.get('voice') : null);
     const presence = () => (ctx.services.has('presence') ? ctx.services.get('presence') : null);
     const memory = () => (ctx.services.has('memory') ? ctx.services.get('memory') : null);
-    /** Keeps what she wrote in the log; its number goes with the conversation line. */
-    const keep = (said: string, h: Header | undefined) => memory()?.said({ text: said, interrupted: false, header: h?.found ? { move: h.move, mood: h.mood } : undefined });
-    const dialogue = talk.dialogue;
+    /** Keeps what she wrote in the log (in that conversation's place); its number goes with the conversation line. */
+    const keep = (c: Conv, said: string, h: Header | undefined) => memory()?.said({ text: said, interrupted: false, place: c.key, header: h?.found ? { move: h.move, mood: h.mood } : undefined });
     const rnd = this.random;
     const log = (m: string) => ctx.log.info(m);
-    /** Closeness stage (0 wary .. 3 family). Friends until closeness (memory) is ported. */
-    /** How close she is to the owner (0: the most distant). Without memory: the third stage (friends). */
-    const stageIndex = () => memory()?.stageIndex() ?? 2;
+    /** How close she is to someone (default the owner; 0: the most distant). Without memory: friends for the owner, wary for others. */
+    const stageIndex = (who?: TextAuthor) => memory()?.stageIndex(who && !who.owner ? who.id : undefined) ?? (who && !who.owner ? 0 : 2);
+    const mark = speakers(lang).line;
+
+    // ---- conversations: the owner's DMs share the call's; a DM with someone else, and a channel, are their own ----
+    const main: Conv = { dialogue: talk.dialogue, state: { ac: null, pending: '' } };
+    const convs = new Map<string, Conv>();
+    const convFor = (place: TextPlace, from: TextAuthor): Conv => {
+      if (place.kind === 'dm' && from.owner) return main;
+      const key = place.kind === 'dm' ? `dm:${from.id}` : `ch:${place.channelId}`;
+      let c = convs.get(key);
+      if (!c) convs.set(key, (c = { key, dialogue: talk.newDialogue(), state: { ac: null, pending: '' } }));
+      return c;
+    };
+
+    // ---- replies a day to people other than the owner (kept in a file, so a restart does not reset them) ----
+    const countPath = join(ctx.dataDir, 'replies-today.json');
+    const today = () => {
+      const d = new Date();
+      return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+    };
+    let counts: { day: string; n: Record<string, number> } = { day: today(), n: {} };
+    try {
+      if (existsSync(countPath)) counts = JSON.parse(readFileSync(countPath, 'utf8')) as typeof counts;
+    } catch {
+      // a broken file only starts the count again
+    }
+    const repliesTo = (id: string) => (counts.day === today() ? (counts.n[id] ?? 0) : 0);
+    const countReply = (who: TextAuthor) => {
+      if (who.owner) return;
+      if (counts.day !== today()) counts = { day: today(), n: {} };
+      counts.n[who.id] = (counts.n[who.id] ?? 0) + 1;
+      try {
+        writeFileSync(countPath, JSON.stringify(counts));
+      } catch {
+        // without the file the count only lasts until a restart
+      }
+    };
+    const overLimit = (who: TextAuthor) => !who.owner && repliesTo(who.id) >= cfg.perDay;
 
     const later = (f: () => void, ms: number) => {
       const h = setTimeout(() => {
@@ -170,22 +227,24 @@ export class TextTalkModule implements NimbiModule {
      * After a message of hers: dice decide whether she writes one more, made anew; again after that, less likely
      * each time. A message from the owner (it aborts ac) ends it. Gives the last header (for the wait).
      */
-    const burst = async (at: Place, ac: AbortController, last: Header | undefined): Promise<Header | undefined> => {
+    const burst = async (c: Conv, who: TextAuthor, at: Place, ac: AbortController, last: Header | undefined): Promise<Header | undefined> => {
       for (let sent = 1; ; sent++) {
-        const p = moreChance(t.more, { stage: stageIndex(), mood: moodNow(), moodBase: persona.mood.base, sent });
+        if (overLimit(who)) return last;
+        const p = moreChance(t.more, { stage: stageIndex(who), mood: moodNow(), moodBase: persona.mood.base, sent });
         const pct = `${Math.round(p * 100)}%`;
         if (rnd() >= p) {
           if (p > 0) log(`  not writing more (${pct})`);
           return last;
         }
-        const r = await replyText(dialogue, '', { proactive: 'more', context: { note: `${placeNote(at.place)}${t.oneNote}` }, signal: ac.signal });
+        const r = await replyText(c.dialogue, '', { proactive: 'more', context: { note: `${placeNote(at.place)}${t.oneNote}` }, signal: ac.signal });
         if (ac.signal.aborted) return last;
         if (!r.text.trim()) {
           log(`  was going to write more (${pct}), but had nothing to add`);
           return last;
         }
         if (!(at.local ? !ac.signal.aborted : await typeFor(at.place, r.text, ac.signal))) return last;
-        dialogue.record({ user: '', assistant: r.text, cut: false, header: r.header }, { assistant: keep(r.text, r.header) });
+        c.dialogue.record({ user: '', assistant: r.text, cut: false, header: r.header }, { assistant: keep(c, r.text, r.header) });
+        countReply(who);
         ctx.bus.emit('brain.said', { said: r.text, proactive: true, move: r.header?.move, mood: r.header?.mood, wait: r.header?.wait, act: r.header?.act, via: 'text' });
         log(`her (${label(at.place)}, one more right after, ${pct}${r.header?.found ? `, ${r.header.move}, ${r.header.mood}` : ''}) "${r.text}"`);
         if (!at.local) await send(at.place, r.text);
@@ -201,7 +260,7 @@ export class TextTalkModule implements NimbiModule {
       const d = typicalDelay(pace.delays);
       return d === null ? null : d / 1000;
     };
-    const follow = { timer: null as ReturnType<typeof setTimeout> | null, ac: null as AbortController | null, spokeUp: false, sec: 0, at: null as Place | null };
+    const follow = { timer: null as ReturnType<typeof setTimeout> | null, ac: null as AbortController | null, spokeUp: false, sec: 0, at: null as Place | null, conv: main };
     const cancelFollow = () => {
       if (follow.timer) {
         clearTimeout(follow.timer);
@@ -235,11 +294,11 @@ export class TextTalkModule implements NimbiModule {
       if (from && !from.owner) return;
       if (follow.timer) startFollowTimer();
     });
-    const state = { ac: null as AbortController | null, pending: '' };
     const fireFollow = async () => {
       follow.timer = null;
+      const c = follow.conv;
       // quiet hours do not apply here: they are in the middle of talking (2026-11-20)
-      const skip = follow.spokeUp ? 'already sent one more' : state.ac ? 'making a reply' : ownerInCall() ? 'the owner is in the call' : '';
+      const skip = follow.spokeUp ? 'already sent one more' : c.state.ac ? 'making a reply' : ownerInCall() ? 'the owner is in the call' : '';
       if (skip) return void log(`  not sending one more (${skip})`);
       const at = follow.at;
       if (!at) return;
@@ -261,14 +320,14 @@ export class TextTalkModule implements NimbiModule {
         const note = `${placeNote(at.place)}${fill(t.followNote, { sec: Math.round(follow.sec) })}`;
         const context = withNote(await talk.proactiveContext('silence'), note);
         if (ac.signal.aborted) return;
-        const r = await replyText(dialogue, '', { proactive: 'silence', context, signal: ac.signal });
+        const r = await replyText(c.dialogue, '', { proactive: 'silence', context, signal: ac.signal });
         if (ac.signal.aborted) return;
         // even when she decides not to, nothing more until they write (at most two in a row)
         follow.spokeUp = true;
         if (!r.text.trim()) return void log(`  was going to send one more in ${label(at.place)}, but did not`);
         if (!(at.local ? !ac.signal.aborted : await typeFor(at.place, r.text, ac.signal))) return;
         follow.ac = null;
-        dialogue.record({ user: '', assistant: r.text, cut: false, header: r.header }, { assistant: keep(r.text, r.header) });
+        c.dialogue.record({ user: '', assistant: r.text, cut: false, header: r.header }, { assistant: keep(c, r.text, r.header) });
         ctx.bus.emit('brain.said', { said: r.text, proactive: true, move: r.header?.move, mood: r.header?.mood, wait: r.header?.wait, act: r.header?.act, via: 'text' });
         log(`her (${label(at.place)}, one more after ${Math.round(follow.sec)} s without an answer${r.header?.found ? `, ${r.header.move}, ${r.header.mood}` : ''}) "${r.text}"`);
         if (!at.local) await send(at.place, r.text);
@@ -279,32 +338,44 @@ export class TextTalkModule implements NimbiModule {
     };
 
     // ---- answering ----
-    const answer = async (said: string, at: Place) => {
-      if (ownerInCall()) return talk.chat(said);
-      // their usual answer time (from her last message to theirs; 2026-11-20: she chased someone in class answering every minute)
-      if (pace.lastSentAt) pace.delays = [...pace.delays, Math.min(600_000, Date.now() - pace.lastSentAt)].slice(-5);
-      pace.lastSentAt = 0;
+    const answer = async (said: string, at: Place, from: TextAuthor) => {
+      if (from.owner && ownerInCall()) return talk.chat(said);
+      const c = convFor(at.place, from);
       const where = label(at.place);
-      cancelFollow();
-      follow.spokeUp = false;
-      follow.at = at;
-      log(`owner (${where}) "${said}"`);
-      memory()?.heard({ text: said, kind: 'turn', source: 'text', durationMs: 0 });
+      const who = from.owner ? 'owner' : from.name;
+      memory()?.heard({ text: said, kind: 'turn', source: 'text', durationMs: 0, speakerId: from.owner ? undefined : from.id, name: from.name, place: c.key });
+      if (overLimit(from)) return void log(`${who} (${where}) "${said}" (not answered: ${cfg.perDay} replies today)`);
+      if (from.owner) {
+        // their usual answer time (from her last message to theirs; 2026-11-20: she chased someone in class answering every minute)
+        if (pace.lastSentAt) pace.delays = [...pace.delays, Math.min(600_000, Date.now() - pace.lastSentAt)].slice(-5);
+        pace.lastSentAt = 0;
+        cancelFollow();
+        follow.spokeUp = false;
+        follow.at = at;
+        follow.conv = c;
+      }
+      log(`${who} (${where}) "${said}"`);
+      const state = c.state;
       // a new message while she is still typing: both are answered as one
       state.ac?.abort();
       const ac = new AbortController();
       state.ac = ac;
-      const user = state.pending ? `${state.pending}\n${said}` : said;
+      const line = from.owner ? said : mark(from.name, said);
+      const user = state.pending ? `${state.pending}\n${line}` : line;
       state.pending = user;
-      // maybe an invitation: if she joins, she writes join (if the owner is in no call, she tells them to join one first)
-      const invited = callRequest?.test(user) ?? false;
-      const note = `${placeNote(at.place)}${t.oneNote}${at.local ? '' : t.reactionNote}${invited ? (voice()?.ownerChannel() ? t.callIn : t.callOut) : ''}`;
+      // maybe an invitation (the owner's): if she joins, she writes join (if the owner is in no call, she tells them to join one first)
+      const invited = from.owner && (callRequest?.test(user) ?? false);
+      // near the day's limit with someone: she tends to wind the talk down
+      const n = repliesTo(from.id) + 1;
+      const windDown = !from.owner && rnd() < windDownChance(n, cfg.windDownFrom, cfg.perDay);
+      if (windDown) log(`  winding the talk down (reply ${n} of ${cfg.perDay} today)`);
+      const note = `${placeNote(at.place)}${t.oneNote}${at.local ? '' : t.reactionNote}${invited ? (voice()?.ownerChannel() ? t.callIn : t.callOut) : ''}${windDown ? t.windDownNote : ''}`;
       try {
         // the time to read (the reply is made meanwhile)
         const read = at.local ? Promise.resolve(true) : pause(readMs(rnd), ac.signal);
         const context = withNote(await talk.textContext(user), note);
         if (ac.signal.aborted) return;
-        const [readDone, r] = await Promise.all([read, replyText(dialogue, user, { context, signal: ac.signal })]);
+        const [readDone, r] = await Promise.all([read, replyText(c.dialogue, user, { context, signal: ac.signal })]);
         if (!readDone || ac.signal.aborted) return;
         if (r.header?.emoji) {
           log(`  reacting in ${where}: ${r.header.emoji}`);
@@ -314,32 +385,33 @@ export class TextTalkModule implements NimbiModule {
         if (r.text && !(at.local ? !ac.signal.aborted : await typeFor(at.place, r.text, ac.signal))) return;
         state.pending = '';
         state.ac = null;
-        const userId = memory()?.takeUserId();
-        dialogue.record({ user, assistant: r.text, cut: false, header: r.header }, { user: userId, assistant: r.text ? keep(r.text, r.header) : undefined });
+        const userId = memory()?.takeUserId(c.key);
+        c.dialogue.record({ user, assistant: r.text, cut: false, header: r.header }, { user: userId, assistant: r.text ? keep(c, r.text, r.header) : undefined });
+        if (r.text) countReply(from);
         ctx.bus.emit('brain.said', { said: r.text, proactive: false, move: r.header?.move, mood: r.header?.mood, wait: r.header?.wait, act: r.header?.act, via: 'text' });
         log(r.text ? `her (${where}${r.header?.found ? `, ${r.header.move}, ${r.header.mood}` : ''}) "${r.text}"` : `her (${where}) (wrote no reply)`);
         if (r.text) {
           if (!at.local) await send(at.place, r.text);
-          pace.lastSentAt = Date.now();
+          if (from.owner) pace.lastSentAt = Date.now();
         }
-        if (r.header?.act === 'join') {
+        if (r.header?.act === 'join' && from.owner) {
           // invited: no follow-up, she joins
           if (!(await presence()?.joinOwner(`called in ${where}`, { arrive: true }))) log('  said she would join, but the owner is in no call');
           return;
         }
-        // maybe one more, and another (a new message from the owner ends it)
+        // maybe one more, and another (a new message ends it); not while winding down
         let last = r.header;
-        if (r.text) {
+        if (r.text && !windDown) {
           const more = new AbortController();
           state.ac = more;
-          last = await burst(at, more, r.header).catch((e: unknown) => {
+          last = await burst(c, from, at, more, r.header).catch((e: unknown) => {
             if (!more.signal.aborted) log(`could not make one more message in ${where}: ${e instanceof Error ? e.message : String(e)}`);
             return r.header;
           });
           if (state.ac === more) state.ac = null;
           if (more.signal.aborted) return;
         }
-        scheduleFollow(last?.wait);
+        if (from.owner) scheduleFollow(last?.wait);
       } catch (e) {
         if (ac.signal.aborted) return;
         state.pending = '';
@@ -356,24 +428,24 @@ export class TextTalkModule implements NimbiModule {
       run: ({ args }) => {
         const said = args.join(' ').trim();
         if (!said) throw new Error('wants something to say');
-        void answer(said, { place: { kind: 'dm' }, messageId: '', local: true });
+        void answer(said, { place: { kind: 'dm' }, messageId: '', local: true }, OWNER);
       },
     });
 
-    // a channel: after a mention, everything the owner says there for a while
+    // a channel: after a mention, everything that person says there for a while
     const channelUntil = new Map<string, number>();
-    ctx.bus.on('text.message', ({ id, place, text: said, mentioned, from }) => {
-      // only the owner, until talking with others is in (the driver may already let others through)
-      if (from && !from.owner) return;
+    ctx.bus.on('text.message', ({ id, place, text: said, mentioned, from: by }) => {
+      const from = by ?? OWNER;
       if (place.kind === 'dm') {
-        if (said.trim()) void answer(said.trim(), { place, messageId: id });
+        if (said.trim()) void answer(said.trim(), { place, messageId: id }, from);
         return;
       }
-      if (!mentioned && (channelUntil.get(place.channelId) ?? 0) <= Date.now()) return;
+      const k = `${place.channelId}:${from.id}`;
+      if (!mentioned && (channelUntil.get(k) ?? 0) <= Date.now()) return;
       const s = said.trim() || (mentioned ? t.called : '');
       if (!s) return;
-      channelUntil.set(place.channelId, Date.now() + cfg.channelWindowMinutes * 60_000);
-      void answer(s, { place, messageId: id });
+      channelUntil.set(k, Date.now() + cfg.channelWindowMinutes * 60_000);
+      void answer(s, { place, messageId: id }, from);
     });
   }
 
