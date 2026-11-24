@@ -12,7 +12,7 @@ const provider = (id: string, impl: unknown): NimbiModule => ({ id, provides: [i
 const DM: TextPlace = { kind: 'dm' };
 const CH: TextPlace = { kind: 'channel', channelId: 'ch1', name: 'general' };
 
-function setup(replies: Record<string, string>, o: { score?: string; random?: number; config?: Record<string, unknown> } = {}) {
+function setup(replies: Record<string, string>, o: { score?: string; random?: number; config?: Record<string, unknown>; noText?: boolean } = {}) {
   const seen: LlmRequest[] = [];
   const llm = {
     name: 'fake',
@@ -47,12 +47,16 @@ function setup(replies: Record<string, string>, o: { score?: string; random?: nu
       chat: (t: string) => s.chats.push(t),
     }),
     provider('llm', { forRole: () => llm }),
-    provider('text', {
-      maxLength: 1900,
-      send: async (p: TextPlace, t: string) => void s.sent.push(`${p.kind === 'dm' ? 'DM' : p.name}: ${t}`),
-      typing: async () => void s.typing++,
-      react: async (id: string, _p: TextPlace, e: string) => void s.reacted.push(`${id} ${e}`),
-    }),
+    ...(o.noText
+      ? []
+      : [
+          provider('text', {
+            maxLength: 1900,
+            send: async (p: TextPlace, t: string) => void s.sent.push(`${p.kind === 'dm' ? 'DM' : p.name}: ${t}`),
+            typing: async () => void s.typing++,
+            react: async (id: string, _p: TextPlace, e: string) => void s.reacted.push(`${id} ${e}`),
+          }),
+        ]),
     provider('voice', { get channelId() { return s.channel; }, ownerChannel: () => s.owner }),
     provider('presence', { joinOwner: async (why: string) => (s.joins.push(why), s.owner !== null), leave: () => {} }),
   );
@@ -206,6 +210,16 @@ describe('the dm command', () => {
   });
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it('starts without a text driver (no Discord): the dm command still answers, in the log', async () => {
+    const m = setup({}, { noText: true });
+    await m.k.start();
+    expect(m.k.logs.recent().some((r) => r.msg === 'text: no text driver, so only the dm command (her answers are logged)')).toBe(true);
+    expect(await m.k.commands.exec('dm ねえ', { permissions: new Set(['talk']) }, { out: () => {}, err: () => {} })).toBe(0);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(m.dialogue.lines.map((l) => l.text)).toEqual(['ねえ', 'ふーん。']);
+    await m.k.stop();
   });
 
   it('makes up a DM from the owner: answered and logged, nothing typed, reacted or sent', async () => {

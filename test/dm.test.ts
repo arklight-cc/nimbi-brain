@@ -13,7 +13,7 @@ const owner: Session = { permissions: new Set(['observe', 'talk', 'control', 'me
 const H = 3_600_000;
 const D = 24 * H;
 
-function setup(o: { lastAgo: number | null; stage?: number; reply?: string; random?: number; config?: Record<string, unknown> }) {
+function setup(o: { lastAgo: number | null; stage?: number; reply?: string; random?: number; config?: Record<string, unknown>; noText?: boolean }) {
   const seen: LlmRequest[] = [];
   const llm = {
     name: 'fake',
@@ -33,12 +33,16 @@ function setup(o: { lastAgo: number | null; stage?: number; reply?: string; rand
     new PersonaModule(),
     new DmModule({ random: () => o.random ?? 0.1 }),
     provider('talk', { dialogue }),
-    provider('text', {
-      maxLength: 1900,
-      send: async (p: TextPlace, t: string) => void s.sent.push(`${p.kind}: ${t}`),
-      typing: async () => void s.typing++,
-      react: async () => {},
-    }),
+    ...(o.noText
+      ? []
+      : [
+          provider('text', {
+            maxLength: 1900,
+            send: async (p: TextPlace, t: string) => void s.sent.push(`${p.kind}: ${t}`),
+            typing: async () => void s.typing++,
+            react: async () => {},
+          }),
+        ]),
     provider('memory', {
       log: { lastSpokeBefore: (id: string, before: number) => (id === 'owner' && o.lastAgo !== null ? before - 1 - o.lastAgo : null) },
       store: null,
@@ -137,6 +141,17 @@ describe('speaking first by DM: the module', () => {
     expect(m.k.logs.recent().some((r) => r.msg === 'her (a DM draft, react, happy) "ねえ、歯医者どうだった？"')).toBe(true);
     expect(existsSync(m.statePath)).toBe(true); // the plain check saved; --try did not record a send
     expect(JSON.parse(readFileSync(m.statePath, 'utf8')).sent).toEqual([]);
+    await m.k.stop();
+  });
+
+  it('without a text driver: no checks by themselves, and dmcheck only tries', async () => {
+    const m = setup({ lastAgo: 5 * D, noText: true });
+    await m.k.start();
+    await vi.advanceTimersByTimeAsync(3 * H);
+    expect(m.seen).toEqual([]);
+    await m.run('dmcheck');
+    expect(m.s.said).toEqual([]);
+    expect(m.k.logs.recent().some((r) => r.msg.startsWith('her (a DM draft'))).toBe(true);
     await m.k.stop();
   });
 

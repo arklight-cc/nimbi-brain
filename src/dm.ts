@@ -156,8 +156,8 @@ export class DmModule implements NimbiModule {
   readonly id = 'brain.dm';
   readonly configSection = 'dm';
   readonly provides = [];
-  readonly needs = ['persona', 'talk', 'text', 'memory'];
-  readonly wants = ['voice'];
+  readonly needs = ['persona', 'talk', 'memory'];
+  readonly wants = ['text', 'voice'];
   private readonly timers = new Set<ReturnType<typeof setTimeout> | ReturnType<typeof setInterval>>();
   private readonly now: () => number;
   private readonly random: () => number;
@@ -173,7 +173,8 @@ export class DmModule implements NimbiModule {
     const t = persona.dm;
     if (!t) throw new Error('the persona has no [dm], which speaking first by DM needs');
     const talk = ctx.services.get('talk');
-    const text: TextService = ctx.services.get('text');
+    // without a text driver (no Discord) nothing can be sent: dmcheck only tries, and no checks run by themselves
+    const text: TextService | null = ctx.services.has('text') ? ctx.services.get('text') : null;
     const memory = ctx.services.get('memory');
     const voice = () => (ctx.services.has('voice') ? ctx.services.get('voice') : null);
     const log = (m: string) => ctx.log.info(m);
@@ -198,6 +199,7 @@ export class DmModule implements NimbiModule {
     /** "typing..." for as long as the text takes to type, then send. */
     const sendDm = async (s: string) => {
       const place = { kind: 'dm' } as const;
+      if (!text) return;
       void text.typing(place).catch(() => {});
       const iv = setInterval(() => void text.typing(place).catch(() => {}), 8000);
       iv.unref?.();
@@ -210,8 +212,9 @@ export class DmModule implements NimbiModule {
     };
 
     let checking = false;
-    /** tryOnly: ignore the rules, have her write one and only show it (not sent, not recorded; to try it out). */
-    const check = async (tryOnly = false): Promise<string> => {
+    /** asked (--try), or no text driver: ignore the rules, have her write one and only show it (not sent, not recorded). */
+    const check = async (asked = false): Promise<string> => {
+      const tryOnly = asked || !text;
       if (checking) return 'already checking';
       checking = true;
       try {
@@ -271,6 +274,7 @@ export class DmModule implements NimbiModule {
       },
     });
 
+    if (!text) return void ctx.log.info('dm: no text driver, so nothing is sent (dmcheck only tries)');
     if (!cfg.enabled) return;
     const tick = () => void check().then((m) => m.startsWith('cannot send a DM') && log(m));
     const iv = setInterval(tick, cfg.checkMinutes * 60_000);

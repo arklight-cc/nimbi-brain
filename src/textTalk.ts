@@ -84,12 +84,15 @@ const withNote = (c: ReplyContext | undefined, note: string): ReplyContext | und
  */
 type Place = { place: TextPlace; messageId: string; local?: boolean };
 
+/** A text service that sends nowhere (no text driver; the dm command still works, its answers are only logged). */
+const nowhere: TextService = { maxLength: 1900, send: async () => {}, typing: async () => {}, react: async () => {} };
+
 export class TextTalkModule implements NimbiModule {
   readonly id = 'brain.text';
   readonly configSection = 'text';
   readonly provides = [];
-  readonly needs = ['persona', 'talk', 'text', 'llm'];
-  readonly wants = ['presence', 'voice', 'memory'];
+  readonly needs = ['persona', 'talk', 'llm'];
+  readonly wants = ['text', 'presence', 'voice', 'memory'];
   private readonly timers = new Set<ReturnType<typeof setTimeout>>();
   private readonly random: () => number;
 
@@ -105,7 +108,9 @@ export class TextTalkModule implements NimbiModule {
     if (!persona.initiative) throw new Error('the persona has no [initiative] (the judge lines are shared)');
     const callRequest = lang.phrases?.callRequest ? new RegExp(lang.phrases.callRequest, 'iu') : null;
     const talk = ctx.services.get('talk');
-    const text: TextService = ctx.services.get('text');
+    // without a text driver (no Discord): only the dm command, and what she writes is logged
+    const text: TextService = ctx.services.has('text') ? ctx.services.get('text') : nowhere;
+    if (!ctx.services.has('text')) ctx.log.info('text: no text driver, so only the dm command (her answers are logged)');
     const llm = ctx.services.get('llm').forRole('dialogue');
     const voice = () => (ctx.services.has('voice') ? ctx.services.get('voice') : null);
     const presence = () => (ctx.services.has('presence') ? ctx.services.get('presence') : null);
