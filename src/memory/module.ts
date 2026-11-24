@@ -9,6 +9,7 @@ import { parseSection, z, type EmbedService, type ModuleContext, type NimbiModul
 import { speakers } from '../dialogue/dialogue.ts';
 import { personaTraits } from '../dialogue/prompt.ts';
 import { assessPendingCloseness, closenessBlock, stageIndexOf } from './closeness.ts';
+import { Backups } from './backup.ts';
 import { registerMemoryCommands } from './commands.ts';
 import { buildDiary, diaryBlock } from './diary.ts';
 import { extractPending, memoryWords, type ExtractReport, type MemoryWords } from './extract.ts';
@@ -52,6 +53,11 @@ export const memoryConfigSchema = z
      * goes with replies. Off: she talks as at the third stage (friends).
      */
     closeness: z.boolean().default(true),
+    /**
+     * Backup points made automatically (once a day, before going back to a point, before an import, before
+     * vectors for a new embedding model): how many to keep. 0: none are made. Named points are always kept.
+     */
+    keepBackups: z.number().int().nonnegative().default(14),
   })
   .strict();
 export type MemoryConfig = z.output<typeof memoryConfigSchema>;
@@ -119,6 +125,23 @@ export class MemoryModule implements NimbiModule {
     const now = this.now;
     const gapMs = cfg.sessionGapMinutes * 60_000;
     const logPath = join(ctx.dataDir, 'log.db');
+    const memPath = join(ctx.dataDir, 'memory.db');
+    const backups = new Backups(join(ctx.dataDir, 'backups'), { keepAuto: cfg.keepBackups, now });
+    // going back to a point asked for (memory restore): now, while the databases are closed
+    const restoreId = backups.takeRestore();
+    if (restoreId) {
+      const point = backups.find(restoreId);
+      if (!point) out.warn(`cannot go back to the point "${restoreId}": it is gone`);
+      else {
+        try {
+          const before = backups.createFromFiles({ log: logPath, memory: memPath }, { auto: 'before-restore' });
+          backups.restoreFiles(point, { log: logPath, memory: memPath });
+          out.info(`went back to the point ${point.id} (the state just before is the point ${before.id})`);
+        } catch (e) {
+          out.warn(`could not go back to the point ${point.id}: ${e instanceof Error ? e.message : String(e)}`);
+        }
+      }
+    }
     if (cfg.saveLog) {
       try {
         this.log = await ConversationLog.open(logPath, { channelId: cfg.channelId, sessionGapMs: gapMs, now });
@@ -127,12 +150,23 @@ export class MemoryModule implements NimbiModule {
         out.warn(`cannot open the conversation log (going on without it): ${e instanceof Error ? e.message : String(e)}`);
       }
     }
-    const memPath = join(ctx.dataDir, 'memory.db');
     try {
       this.store = await MemoryStore.open(memPath);
     } catch (e) {
       out.warn(`cannot open memory (going on without it): ${e instanceof Error ? e.message : String(e)}`);
     }
+    /** An automatic point; a failure is only logged. */
+    const autoPoint = (why: string) => {
+      if (!this.log && !this.store) return;
+      try {
+        const p = backups.create({ log: this.log, store: this.store }, { auto: why });
+        out.info(`made the backup point ${p.id}`);
+      } catch (e) {
+        out.warn(`could not make a backup point (${why}): ${e instanceof Error ? e.message : String(e)}`);
+      }
+    };
+    // once a day, at the first start
+    if (cfg.keepBackups > 0 && !backups.madeToday('daily')) autoPoint('daily');
     const save = <T>(f: (l: ConversationLog) => T): T | undefined => {
       if (!this.log) return undefined;
       try {
@@ -269,6 +303,9 @@ export class MemoryModule implements NimbiModule {
           if (!embed || signal.aborted) return;
           const id = await modelId();
           if (!id) return;
+          // a new embedding model: memory as it was before its vectors are made
+          const models = store.embeddingModels();
+          if (cfg.keepBackups > 0 && models.length && !models.some((m) => m.id === id)) autoPoint('new-model');
           try {
             const r = await syncVectors(store, embed, id, { signal });
             if (r.added) out.info(`made ${r.added} vectors to search memory by (${r.modelId})`);
@@ -386,6 +423,8 @@ export class MemoryModule implements NimbiModule {
       sessionGapMs: gapMs,
       character: cfg.feelings ? personaTraits(persona, settings) : undefined,
       lock,
+      backups,
+      current: () => ({ log: this.log, store: this.store }),
     });
 
     // a call ended (the owner left, goodbye): the next utterance starts a new conversation, and what is left goes into long-term memory now

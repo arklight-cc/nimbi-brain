@@ -4,6 +4,7 @@
  */
 import type { EmbedService, LlmProvider, ModuleContext } from '@arklight/nimbi-kernel';
 import { extractPending, type ExtractReport, type MemoryWords } from './extract.ts';
+import type { Backups } from './backup.ts';
 import type { ConversationLog, TurnRow } from './log.ts';
 import { organizeMemories, type OrganizeReport } from './organize.ts';
 import type { MemoryStore } from './store.ts';
@@ -76,7 +77,12 @@ export type MemoryCommandDeps = {
   character?: string;
   /** Shared with the background run, so the same lines are never extracted twice at once. */
   lock: { busy: boolean };
+  backups: Backups;
+  /** The open databases now. */
+  current: () => { log: ConversationLog | null; store: MemoryStore | null };
 };
+
+const mb = (bytes: number) => `${(bytes / 1_048_576).toFixed(1)} MB`;
 
 export function registerMemoryCommands(ctx: ModuleContext, d: MemoryCommandDeps): void {
   ctx.commands.register({
@@ -118,10 +124,10 @@ export function registerMemoryCommands(ctx: ModuleContext, d: MemoryCommandDeps)
 
   ctx.commands.register({
     name: 'memory',
-    usage: 'memory show [-n <events>] | memory extract [--dry] | memory organize',
+    usage: 'memory show [-n <events>] | extract [--dry] | organize | backup [<name>] | backups | restore <point>',
     summary: 'look at memory, or extract and organize now',
     description:
-      'show: facts, guesses, what she said about herself, the merged memories, stories going on and recent events. extract: every conversation not extracted yet, now (--dry: only show what would be remembered), then vectors and organizing. organize: vectors and organizing only.',
+      'show: facts, guesses, what she said about herself, the merged memories, stories going on and recent events. extract: every conversation not extracted yet, now (--dry: only show what would be remembered), then vectors and organizing. organize: vectors and organizing only. backup: a backup point of the log and memory now (a name keeps it until removed by hand). backups: the points, newest first. restore: go back to a point (its number in backups, its id or its name) at the next start (restart); the state just before is kept as a point.',
     permission: 'memory',
     options: [
       { name: 'events', short: 'n', value: true, summary: 'how many recent events show lists (default 20)' },
@@ -205,7 +211,27 @@ export function registerMemoryCommands(ctx: ModuleContext, d: MemoryCommandDeps)
         await vectorsAndOrganize(out, signal);
         return;
       }
-      throw new Error(`wants show, extract or organize, got "${sub}"`);
+      if (sub === 'backup') {
+        const p = d.backups.create(d.current(), { name: args[1] });
+        out(`made the backup point ${p.id} (${mb(p.bytes)})`);
+        return;
+      }
+      if (sub === 'backups') {
+        const all = d.backups.list();
+        if (!all.length) return void out('no backup points yet');
+        all.forEach((p, i) => out(`${String(i + 1).padStart(3)}. ${p.id}  ${mb(p.bytes)}  ${p.name ? `"${p.name}"` : `auto (${p.auto})`}`));
+        return;
+      }
+      if (sub === 'restore') {
+        const ref = args[1];
+        if (!ref) throw new Error('wants a point (its number in memory backups, its id or its name)');
+        const p = d.backups.find(ref);
+        if (!p) throw new Error(`no backup point "${ref}" (memory backups lists them)`);
+        d.backups.requestRestore(p);
+        out(`goes back to ${p.id} at the next start: type restart (the state just before is kept as a point first)`);
+        return;
+      }
+      throw new Error(`wants show, extract, organize, backup, backups or restore, got "${sub}"`);
     },
   });
 }

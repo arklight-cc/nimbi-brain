@@ -194,6 +194,11 @@ export class ConversationLog {
       .all() as SessionRow[];
   }
 
+  /** A consistent copy of the whole database into a new file (works while it is in use). */
+  backupTo(path: string): void {
+    this.db.exec(`VACUUM INTO '${path.replace(/'/g, "''")}'`);
+  }
+
   close(): void {
     this.db.close();
   }
