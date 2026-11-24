@@ -134,6 +134,19 @@ export const personaSchema = z
       })
       .strict()
       .optional(),
+    /** Speaking first by DM: why, and how to begin (picked by code each time). Needed by the DM module. */
+    dm: z
+      .object({
+        /** {days}: how many days without talking. */
+        absent: z.string(),
+        open: z.string(),
+        /** {why}: absent or open; {style}: one of the styles. */
+        note: z.string(),
+        absentStyles: z.array(z.string()).min(1),
+        openStyles: z.array(z.string()).min(1),
+      })
+      .strict()
+      .optional(),
     /** Memory. Longer instructions: extract.md, extract-feeling.md, extract-others.md ({list}). Needed by memory. */
     memory: z
       .object({

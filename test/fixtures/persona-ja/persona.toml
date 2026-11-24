@@ -89,6 +89,13 @@ followNote = "{sec}秒返事がない。"
 followHint = "（{sec}秒返事がない。{usual}）"
 followUsual = "ふだん{sec}秒。"
 
+[dm]
+absent = "{days}日話していない。"
+open = "続いている話がある。"
+note = "{why}今回は、{style}"
+absentStyles = ["文句を言う。", "ヒマだと言う。"]
+openStyles = ["その後を聞く。"]
+
 [memory]
 user = "ユーザー"
 character = "キャラ"

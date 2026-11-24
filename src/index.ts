@@ -3,6 +3,7 @@ export * from './dialogue/header.ts';
 export * from './dialogue/prompt.ts';
 export * from './dialogue/repeat.ts';
 export * from './dialogue/sentences.ts';
+export * from './dm.ts';
 export * from './events.ts';
 export * from './initiative.ts';
 export * from './lang.ts';
