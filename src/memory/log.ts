@@ -128,6 +128,16 @@ export class ConversationLog {
     return this.open.get(this.o.channelId)?.lastAt ?? null;
   }
 
+  /** Where a conversation was (its place key), or null. */
+  placeOf(sessionId: string): string | null {
+    return (this.db.prepare('SELECT channel_id FROM sessions WHERE id = ?').get(sessionId) as { channel_id: string } | undefined)?.channel_id ?? null;
+  }
+
+  /** The main place's key. */
+  get mainPlace(): string {
+    return this.o.channelId;
+  }
+
   /** The conversations going on now, in every place. */
   openSessions(): string[] {
     return [...this.open.values()].map((s) => s.id);

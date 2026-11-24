@@ -27,4 +27,23 @@ describe('the diary', () => {
     log.close();
     store.close();
   });
+
+  it('a day of talk in several places: each stretch says where, with whom', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'diary-'));
+    const at = new Date(2026, 10, 24, 22, 0).getTime();
+    const log = await ConversationLog.open(join(dir, 'log.db'), { channelId: 'main', sessionGapMs: 60_000, now: () => at });
+    const store = await MemoryStore.open(join(dir, 'memory.db'));
+    log.setPerson('u2', 'たなか');
+    log.setPerson('ch:1', '雑談');
+    log.addUser({ text: 'ただいま', source: 'voice', startedAt: at });
+    log.addUser({ text: 'ゲームしよ', source: 'text', speakerId: 'u2', place: 'dm:u2', startedAt: at + 1000 });
+    log.addUser({ text: 'みんないる？', source: 'text', speakerId: 'u2', place: 'ch:1', startedAt: at + 2000 });
+    for (const p of log.openSessions().map((id) => log.placeOf(id)!)) log.endSession(p);
+    const asked: string[] = [];
+    const llm = { json: async (req: { messages: { text: string }[] }) => (asked.push(req.messages[0]!.text), { line: '書いた。' }) } as unknown as LlmProvider;
+    await buildDiary(w, llm, log, store, { now: at, names: log.people() });
+    expect(asked[0]).toContain('【通話】\n[22:00] ユーザー: ただいま\n【たなかとDM】\n[22:00] たなか: ゲームしよ\n【#雑談】\n[22:00] たなか: みんないる？');
+    log.close();
+    store.close();
+  });
 });

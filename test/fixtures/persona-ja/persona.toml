@@ -187,6 +187,10 @@ lineFeeling = "［わたしの気持ち: {feeling}］"
 request = "## {day}の通話の記録\n{record}"
 # people other than the owner that day: {list} (quoted) and {name} (the first)
 others = "- 記録の{list}は、ユーザーとは別の人。その人がしたこと・言ったことは、その名前で始める（「{name}は〜」）。ユーザーのことにしない。"
+placeHead = "【{place}】"
+placeMain = "通話"
+placeDm = "{name}とDM"
+placeChannel = "#{name}"
 # what goes with a reply: the last week, and days asked about. {from}: the first day shown
 title = "## 日記（わたしとユーザーが通話で話したこと。1日一行。{from}から今日まで）"
 # {day} {ago} {text}

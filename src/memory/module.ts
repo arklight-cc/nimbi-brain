@@ -93,8 +93,10 @@ export interface MemoryService {
   closenessFor(said: string, personId?: string): string | undefined;
   /** The closeness stage with someone (default: the owner; 0: the most distant). */
   stageIndex(personId?: string): number;
-  /** Everyone she knows: speaker id -> name (the persona's speakerNames and the people met). */
+  /** Everyone she knows: speaker id -> name (the persona's speakerNames and the people met; a channel's key -> its name). */
   names(): Record<string, string>;
+  /** Remembers what a place is called (a channel's name, for the diary). */
+  namePlace(place: string, name: string): void;
   /** Topic candidates not offered yet in this run (empty when none). */
   topics(): string;
 }
@@ -307,6 +309,9 @@ export class MemoryModule implements NimbiModule {
         return stageIndexOf(stages, self.store.relationship(personId)?.score ?? 0);
       },
       names: () => ({ ...settings.speakerNames, ...(self.log?.people() ?? {}) }),
+      namePlace: (place, name) => {
+        if (self.log && self.log.personName(place) !== name) self.log.setPerson(place, name);
+      },
       topics: () => {
         if (!self.store || !words) return '';
         const t = topicNotebook(words, self.store, { now: now(), exclude: usedTopics, random: this.random });

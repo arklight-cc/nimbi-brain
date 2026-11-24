@@ -319,6 +319,13 @@ export const personaSchema = z
             request: z.string(),
             /** {list} {name}. */
             others: z.string(),
+            /** Where a stretch of the day's record was ({place}), on days of talk in more than one place. Empty: not marked. */
+            placeHead: z.string().optional(),
+            placeMain: z.string().optional(),
+            /** {name}: the person. */
+            placeDm: z.string().optional(),
+            /** {name}: the channel. */
+            placeChannel: z.string().optional(),
             /** {from}. */
             title: z.string(),
             /** {day} {ago} {text}. */

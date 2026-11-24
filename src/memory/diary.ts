@@ -48,11 +48,34 @@ const MAX_SOURCE_CHARS = 24_000;
 
 const chars = (s: string) => [...s].length;
 
-function sourceText(w: MemoryWords, turns: TurnRow[], names: SpeakerNames = {}): string {
-  const lines = turns.map((t) => ({ at: hm(t.started_at), who: t.role === 'user' ? (otherName(t, names) ?? w.m.user) : w.m.character, text: t.text }));
+/** What a place is called in the diary's record (the main place: the call and the owner's DMs; dm:<id>; ch:<id>). */
+export function placeLabel(w: MemoryWords, place: string, main: string, names: SpeakerNames = {}): string {
+  const d = w.m.diary;
+  if (place === main) return d.placeMain ?? '';
+  if (place.startsWith('dm:')) return fill(d.placeDm ?? '', { name: names[place.slice(3)] ?? place.slice(3) });
+  if (place.startsWith('ch:')) return fill(d.placeChannel ?? '', { name: names[place] ?? place.slice(3) });
+  return place;
+}
+
+/**
+ * The day's record for the diary model. On a day of talk in more than one place (2026-11-25: anyone in the
+ * server), each stretch in a place starts with where it was.
+ */
+function sourceText(w: MemoryWords, turns: TurnRow[], names: SpeakerNames = {}, where?: { placeOf: (sessionId: string) => string | null; main: string }): string {
+  const placeOf = new Map<string, string>();
+  for (const t of turns) if (!placeOf.has(t.session_id)) placeOf.set(t.session_id, where?.placeOf(t.session_id) ?? '');
+  const several = where && w.m.diary.placeHead && new Set(placeOf.values()).size > 1;
+  const lines = turns.map((t) => ({ at: hm(t.started_at), who: t.role === 'user' ? (otherName(t, names) ?? w.m.user) : w.m.character, text: t.text, place: placeOf.get(t.session_id) ?? '' }));
   const total = lines.reduce((n, l) => n + chars(l.text), 0);
   const cut = total > MAX_SOURCE_CHARS ? Math.max(30, Math.floor((MAX_SOURCE_CHARS / total) * 80)) : Infinity;
-  return lines.map((l) => `[${l.at}] ${l.who}: ${chars(l.text) > cut ? `${[...l.text].slice(0, cut).join('')}…` : l.text}`).join('\n');
+  const out: string[] = [];
+  let at: string | null = null;
+  for (const l of lines) {
+    if (several && l.place !== at) out.push(fill(w.m.diary.placeHead!, { place: placeLabel(w, l.place, where!.main, names) }));
+    at = l.place;
+    out.push(`[${l.at}] ${l.who}: ${chars(l.text) > cut ? `${[...l.text].slice(0, cut).join('')}…` : l.text}`);
+  }
+  return out.join('\n');
 }
 
 /** Lines the diary uses (the owner's and her replies; not stop words). */
@@ -82,7 +105,7 @@ export async function buildDiary(
     const from = diaryDayStart(day, startHour);
     const turns = log.turnsBetween(from, from + DAY).filter((t) => usable(t) && !going.has(t.session_id));
     if (!turns.length) continue;
-    const src = sourceText(w, turns, opts.names);
+    const src = sourceText(w, turns, opts.names, { placeOf: (id) => log.placeOf(id), main: log.mainPlace });
     // on days someone other than the owner spoke, the rule about naming them (days with the owner alone are as before)
     const others = [...new Set(turns.map((t) => otherName(t, opts.names)).filter((n): n is string => !!n))];
     const r = await llm.json<{ line: string }>({

@@ -164,6 +164,7 @@ export class TextTalkModule implements NimbiModule {
     const convFor = (place: TextPlace, from: TextAuthor): Conv => {
       if (place.kind === 'dm' && from.owner) return main;
       const key = place.kind === 'dm' ? `dm:${from.id}` : `ch:${place.channelId}`;
+      if (place.kind === 'channel') memory()?.namePlace(key, place.name);
       let c = convs.get(key);
       if (!c) convs.set(key, (c = { key, dialogue: talk.newDialogue(), state: { ac: null, pending: '' } }));
       return c;
