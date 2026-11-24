@@ -56,7 +56,18 @@ export type Utterance =
  * topics: topic ideas; before the latest message.
  * relation: the relationship with who is talking (closeness stage and notes); after the persona.
  */
-export type ReplyContext = { earlier?: string; memory?: string; memoryAt?: 'system' | 'lastUser'; diary?: string; note?: string; topics?: string; relation?: string };
+/** secrets: words of things someone asked to keep secret from the listener; she stops herself before one. */
+export type ReplyContext = { earlier?: string; memory?: string; memoryAt?: 'system' | 'lastUser'; diary?: string; note?: string; topics?: string; relation?: string; secrets?: string[] };
+
+/** Where a secret word starts in a sentence (the earliest), or -1. */
+export function secretAt(text: string, secrets: readonly string[]): number {
+  let at = -1;
+  for (const k of secrets) {
+    const i = k ? text.indexOf(k) : -1;
+    if (i >= 0 && (at < 0 || i < at)) at = i;
+  }
+  return at;
+}
 
 /** Whose turn it is when she speaks first. */
 export type Proactive = boolean | 'silence' | 'greet' | 'arrive' | 'dm' | 'more';
@@ -165,6 +176,9 @@ export class Dialogue {
       act = m[1]!.toLowerCase();
       return t.slice(0, m.index).trimEnd();
     };
+    // a secret about to slip out: cut before it, catch herself, and say no more (2026-11-25, the owner's idea)
+    const secrets = opts.context?.secrets ?? [];
+    const slip = persona.dialogue.slip;
     const sentences = function* (texts: string[]) {
       for (const raw of texts) {
         if (full) {
@@ -172,6 +186,12 @@ export class Dialogue {
           continue;
         }
         const t = takeAct(raw);
+        const hit = secrets.length && slip ? secretAt(t, secrets) : -1;
+        if (hit >= 0) {
+          full = true;
+          yield { type: 'sentence' as const, text: `${t.slice(0, hit).trimEnd()}${slip}`, index: index++, ms: ms() };
+          continue;
+        }
         const c = s.maxSentences ? cutAfterSentences(t, s.maxSentences - ends, lang) : { text: t, ends: 0, full: false };
         ends += c.ends;
         full = c.full;

@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import type { LlmProvider, LlmRequest } from '@arklight/nimbi-kernel';
 import { describe, expect, it } from 'vitest';
-import { describeNow, Dialogue, loadLang, loadPersona, mentionsTime, personaPrompt, personaTraits, speakers, type DialogueSettings, type ReplyEvent } from '../src/index.ts';
+import { describeNow, Dialogue, loadLang, loadPersona, mentionsTime, personaPrompt, personaTraits, secretAt, speakers, type DialogueSettings, type ReplyEvent } from '../src/index.ts';
 
 // Japanese fixtures, written for these tests (the real persona and pack are compared with the old bot separately)
 const lang = loadLang(join('test', 'fixtures', 'lang-ja'));
@@ -60,6 +60,14 @@ describe('the conversation', () => {
     expect(ev[0]).toMatchObject({ type: 'header', header: { move: 'tease', mood: 'smug' } });
     expect(ev.filter((e) => e.type === 'sentence').map((e) => (e as { text: string }).text)).toEqual(['え、またそれ？', 'ほんと飽きないよね。']);
     expect(ev.at(-1)?.type).toBe('done');
+  });
+
+  it('a secret about to slip out: cut before it, she catches herself, and says no more', async () => {
+    const ev = await drain(dialogue(fakeLlm('⟦react neutral⟧\nそういえばね。たなかが転職するんだって。びっくりだよね。')).reply('なんかあった？', { context: { secrets: ['転職'] } }));
+    const said = ev.filter((e) => e.type === 'sentence').map((e) => (e as { text: string }).text);
+    expect(said).toEqual(['そういえばね。', 'たなかが……あ、内緒だった。']);
+    expect(secretAt('ねえ転職と引っ越し', ['引っ越し', '転職'])).toBe(2);
+    expect(secretAt('なにもない', ['転職'])).toBe(-1);
   });
 
   it('notes who is talking only when someone other than the owner spoke', async () => {

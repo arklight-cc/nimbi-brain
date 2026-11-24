@@ -47,6 +47,8 @@ export type ExtractedEvent = {
   openNote?: string;
   /** Her feeling (one sentence, her view). Only when extracted with her character. */
   feeling?: string;
+  /** The person asked to keep it secret (2026-11-25). */
+  secret?: boolean;
   turnFrom: number;
   turnTo: number;
 };
@@ -76,7 +78,7 @@ export const EXTRACTION_SCHEMA = {
       items: {
         type: 'object',
         additionalProperties: false,
-        required: ['topic', 'origin', 'daysAgo', 'precision', 'summary', 'body', 'participants', 'activity', 'outcome', 'actor', 'details', 'quotes', 'open', 'openNote', 'turnFrom', 'turnTo'],
+        required: ['topic', 'origin', 'daysAgo', 'precision', 'summary', 'body', 'participants', 'activity', 'outcome', 'actor', 'details', 'quotes', 'open', 'openNote', 'secret', 'turnFrom', 'turnTo'],
         properties: {
           topic: str,
           origin: { type: 'string', enum: ['observed', 'told'] },
@@ -100,6 +102,7 @@ export const EXTRACTION_SCHEMA = {
           },
           open: { type: 'boolean' },
           openNote: str,
+          secret: { type: 'boolean' },
           turnFrom: int,
           turnTo: int,
         },
@@ -364,6 +367,7 @@ export function sanitize(
       open: e.open === true,
       openNote: e.open === true ? s(e.openNote, 200) : undefined,
       feeling: s(e.feeling, 120) || undefined,
+      secret: e.secret === true,
       turnFrom: span[0]?.id ?? from,
       turnTo: span.at(-1)?.id ?? to,
     };
@@ -604,6 +608,8 @@ export async function extractSession(
           open: e.open,
           open_note: e.openNote ?? null,
           feeling: e.feeling ?? null,
+          // whose secret: who said it (the first line of someone in its span)
+          secret_of: e.secret ? (chunk.find((t) => t.role === 'user' && t.id >= e.turnFrom && t.id <= e.turnTo && t.speaker_id)?.speaker_id ?? null) : null,
         };
         const id = opts.dryRun ? '(dry run)' : store.addEvent(ev);
         report.events.push({ id, topic: e.topic, open: e.open, summary: e.summary, details: e.details, quotes: e.quotes, openNote: e.openNote });

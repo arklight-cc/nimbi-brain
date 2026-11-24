@@ -95,6 +95,25 @@ describe('recalling', () => {
     vi.useRealTimers();
   });
 
+  it('a secret: kept with who told it; to someone else it comes marked, with its words to stop at; to them, plainly', async () => {
+    const m = setup({ extraction: () => ({ events: [event('歯医者', 1, 2, { secret: true, details: ['親知らず'] })], facts: [], characterFacts: [], closed: [], skipped: [] }) });
+    await m.k.start();
+    await say(m, [
+      ['owner', '歯医者で親知らず抜いた、内緒ね'],
+      ['her', 'わかった、言わない'],
+    ]);
+    m.k.bus.emit('brain.call-ended', { why: 'goodbye', reason: 'goodbye' });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(m.memory().store!.events().map((e) => [e.topic, e.secret_of])).toEqual([['歯医者', 'owner']]);
+    const other = await m.sources[0]!('［たなか］歯医者の話ってなに？');
+    expect(other?.memory).toContain('\n- 歯医者はユーザーの内緒。');
+    expect(other?.secrets).toEqual(['歯医者', '親知らず']);
+    const owner = await m.sources[0]!('歯医者の話ってなに？');
+    expect(owner?.memory).not.toContain('の内緒。');
+    expect(owner?.secrets).toBeUndefined();
+    await m.k.stop();
+  });
+
   it('an ended call goes into long-term memory, and comes back when it fits what was said', async () => {
     const m = setup({ extraction: () => ({ events: [event('歯医者', 1, 2), event('料理', 3, 4)], facts: [], characterFacts: [], closed: [], skipped: [] }) });
     await m.k.start();

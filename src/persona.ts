@@ -310,6 +310,8 @@ export const personaSchema = z
             line: z.string(),
             lineDetails: z.string(),
             lineFeeling: z.string(),
+            /** A recalled memory holds something someone asked to keep secret: {name} {topics}. */
+            secret: z.string().default(''),
           })
           .strict(),
         /** The diary (diary.md). */
@@ -394,6 +396,8 @@ export const personaSchema = z
         turnDm: z.string(),
         /** In text, right after her own message: one more, or nothing. */
         turnMore: z.string().default(''),
+        /** Said where a secret was about to slip out (the rest of the reply is not said). Empty: no cutting. */
+        slip: z.string().default(''),
         /** With a greeting or a word on being called in: when they last talked ({ago}). Empty: not said. */
         lastTalk: z.string().default(''),
         /** The same when they have never talked. */

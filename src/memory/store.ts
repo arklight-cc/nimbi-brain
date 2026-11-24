@@ -168,6 +168,8 @@ const SCHEMA = [
      at         INTEGER NOT NULL,
      UNIQUE (person_id, session_id)
    );`,
+  `-- Who asked to keep an event secret (2026-11-25; null: not a secret). Told to others she starts and stops herself
+   ALTER TABLE events ADD COLUMN secret_of TEXT;`,
   `-- Who each person is, in her eyes (2026-11-25, the owner): short points, at most 150 characters, rewritten with closeness
    ALTER TABLE relationship ADD COLUMN profile TEXT NOT NULL DEFAULT '';`,
 ];
@@ -205,6 +207,8 @@ export type EventRow = {
   open_note: string | null;
   /** Her feeling (one sentence, her view). Only when extraction was asked for it. */
   feeling?: string | null;
+  /** Who asked to keep it secret (absent or null: not a secret). */
+  secret_of?: string | null;
 };
 
 export type NewEvent = Omit<EventRow, 'id' | 'created_at'>;
@@ -256,8 +260,8 @@ export class MemoryStore {
     this.db
       .prepare(
         `INSERT INTO events (id, session_id, origin, occurred_at, occurred_precision, summary, body, participants, activity, outcome, actor,
-           source_turn_from, source_turn_to, created_at, topic, details, quotes, open, open_note, feeling)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           source_turn_from, source_turn_to, created_at, topic, details, quotes, open, open_note, feeling, secret_of)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
@@ -280,6 +284,7 @@ export class MemoryStore {
         e.open ? 1 : 0,
         e.open_note,
         e.feeling ?? null,
+        e.secret_of ?? null,
       );
     return id;
   }

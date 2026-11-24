@@ -57,7 +57,14 @@ export class RecallModule implements NimbiModule {
     };
 
     /** Long-term memory and her opinions for a text: the block, what was found (for the log), and the opinions used. */
-    const searchLong = async (text: string, mid: EventRow[], selfExclude?: Set<string>): Promise<{ memory: string; found: string; selfKeys: string[] }> => {
+    /** Who is listening, from the line (a name mark, else the owner). */
+    const listenerOf = (said: string): string => {
+      const name = speakers(lang).of(said.split('\n').at(-1) ?? '');
+      if (!name) return memory.settings.ownerId;
+      return Object.entries(memory.names()).find(([, n]) => n === name)?.[0] ?? name;
+    };
+    const nameOf = (id: string) => (id === memory.settings.ownerId ? settings.userName || w.m.user : (memory.names()[id] ?? id));
+    const searchLong = async (text: string, mid: EventRow[], selfExclude?: Set<string>, listener = memory.settings.ownerId): Promise<{ memory: string; found: string; selfKeys: string[]; secrets?: string[] }> => {
       if (!embed) return { memory: '', found: 'no embeddings', selfKeys: [] };
       const timeout = new Promise<null>((r) => {
         const t = setTimeout(() => r(null), RECALL_WAIT_MS);
@@ -88,6 +95,16 @@ export class RecallModule implements NimbiModule {
       let block = memoryBlock(w, r, { diary: store.diary().length > 0, newer, owner: settings.userName, otherNames: Object.values(settings.speakerNames) });
       let found = { none: 'none', ambiguous: `unclear (${r.top.map((t) => t.item.memory.kind).join(', ')})`, confident: `"${r.top[0]?.item.memory.kind}"` }[r.verdict];
       if (newer.length) found += ` and ${newer.length} newer from this call`;
+      // something in it someone asked to keep secret from this listener: she knows, says so to herself, and stops if it slips
+      let secrets: string[] | undefined;
+      if (r.verdict === 'confident' && w.m.recall.secret) {
+        const evs = store.eventsByIds(r.top[0]!.item.memory.eventIds).filter((e) => e.secret_of && e.secret_of !== listener);
+        if (evs.length) {
+          block += `\n${fill(w.m.recall.secret, { name: [...new Set(evs.map((e) => nameOf(e.secret_of!)))].join(w.l.listSep), topics: [...new Set(evs.map((e) => e.topic))].join(w.l.listSep) })}`;
+          secrets = [...new Set(evs.flatMap((e) => [e.topic, ...e.details]).filter((k) => [...k].length >= 2))];
+          found += `, secrets of ${[...new Set(evs.map((e) => nameOf(e.secret_of!)))].join(', ')}`;
+        }
+      }
       let selfKeys: string[] = [];
       try {
         const own = await searchSelf(got.qv, text, selfExclude);
@@ -99,7 +116,7 @@ export class RecallModule implements NimbiModule {
       } catch (e) {
         found += `, her opinions not searched (${e instanceof Error ? e.message : String(e)})`;
       }
-      return { memory: block, found, selfKeys };
+      return { memory: block, found, selfKeys, secrets };
     };
 
     talk.addContext(async (said) => {
@@ -107,10 +124,10 @@ export class RecallModule implements NimbiModule {
       const text = strip(said); // speaker marks are not searched
       const t0 = performance.now();
       const mid = memory.midTerm();
-      const { memory: block, found } = await searchLong(text, mid);
+      const { memory: block, found, secrets } = await searchLong(text, mid, undefined, listenerOf(said));
       log(`  recalled: long-term ${found}, mid-term ${mid.length} events (${Math.round(performance.now() - t0)} ms)`);
       // the diary: the last week, and days the question names
-      return { earlier: earlierBlock(w, mid) || undefined, memory: block || undefined, memoryAt: 'system', diary: memory.diaryFor(text) || undefined, relation: memory.closenessFor(said) };
+      return { earlier: earlierBlock(w, mid) || undefined, memory: block || undefined, memoryAt: 'system', diary: memory.diaryFor(text) || undefined, relation: memory.closenessFor(said), secrets };
     });
 
     // her opinions already brought up when speaking first in this run (the same one again and again is boring)
