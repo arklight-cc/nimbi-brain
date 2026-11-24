@@ -112,6 +112,7 @@ function fakeHearing() {
       return { text: t, ms: 1 };
     },
     levels: { minVolumeDb: -26, quietMinDb: -38 },
+    othersSpeaking: [],
   };
   return { hearing, state };
 }
@@ -179,6 +180,29 @@ async function setup(replies: Record<string, string> = {}, talk: Record<string, 
 }
 
 describe('the voice conversation', () => {
+  it('someone else in the call: answered with their name when she is free, kept in the conversation while she talks', async () => {
+    const s = await setup({ たなか: '⟦react neutral⟧\nおっ、たなかだ。', ゲーム: '⟦tease smug⟧\nまたゲーム？' });
+    const other = (text: string) => s.k.bus.emit('hear.other', { userId: 'u2', name: 'たなか', text, durationMs: 900, voicedMs: 700, avgDb: -20, peakDb: -15, tags: null });
+    other('うん'); // their backchannel passes
+    expect(s.seen).toHaveLength(0);
+    other('たなかです、よろしく');
+    await flush();
+    expect(s.seen).toHaveLength(1);
+    expect(s.seen[0]!.messages.at(-1)!.text).toContain('［たなか］たなかです、よろしく');
+    s.sp.finish();
+    await flush();
+    await s.utter('ゲームしてた'); // the owner; while she answers, the other speaks
+    other('ぼくもやってた');
+    await flush();
+    expect(s.seen).toHaveLength(2);
+    s.sp.finish();
+    await flush();
+    await s.utter('ゲーム楽しい');
+    expect(s.seen[2]!.messages.map((m) => m.text).join('\n')).toContain('［たなか］ぼくもやってた');
+    expect(s.logs().some((l) => l.startsWith('たなか (turn') && l.endsWith('(into the conversation)'))).toBe(true);
+    await s.k.stop();
+  });
+
   it('answers what was heard, with the accurate transcript, and says it with the move', async () => {
     const s = await setup({ ゲーム: '⟦tease smug⟧\nまたゲーム？ ほんと好きだよね。' });
     await s.utter('げーむしてた', { accurate: 'ゲームしてた' });

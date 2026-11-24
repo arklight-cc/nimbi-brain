@@ -86,6 +86,11 @@ export class Talker {
     return this.cur !== null;
   }
 
+  /** A reply is being made early, at the owner's pause (not said yet). */
+  get preparing(): boolean {
+    return this.early !== null;
+  }
+
   /**
    * The owner finished saying something: reply. If the last reply has not made a sound yet, both are
    * answered as one. If she is talking, she finishes the current sentence and drops the rest.

@@ -260,6 +260,11 @@ export class InitiativeModule implements NimbiModule {
       if (!talk.busy) schedule();
     });
     ctx.bus.on('hear.start', () => cancel());
+    // someone else talking in the call: not now; when they finish, the silence is counted again
+    ctx.bus.on('hear.other-start', () => cancel());
+    ctx.bus.on('hear.other', () => {
+      if (!talk.busy) schedule();
+    });
     // a goodbye is over with the call: in the next one she may speak first again (2026-11-25: silent after /join)
     const callOver = () => {
       cancel();

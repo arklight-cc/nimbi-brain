@@ -337,7 +337,27 @@ export class TalkModule implements NimbiModule {
     });
 
     const mark = speakers(lang).line;
-    const chat = (text: string, from?: string) => {
+
+    // ---- someone else in the call (2026-11-25) ----
+    // Kept under their id and marked with their name. A turn gets a reply when she is free (she may stay quiet:
+    // talk not meant for her); while she or the owner is talking it only goes into the conversation.
+    // Their backchannels and short sounds pass. They cannot stop her (only the owner's voice can, for now).
+    bus.on('hear.other', (h) => {
+      const text = h.text.trim();
+      if (!text || (h.voicedMs < b.minSpeechMs && h.peakDb < b.keepShortAboveDb)) return;
+      const kind = judge.classify(text, h.durationMs);
+      if (kind === 'noise') return;
+      const laugh = laughed({ event: h.tags?.event, text });
+      const free = !talker.busy && !talker.preparing && !speech.playing && !hearing.speaking;
+      say(`${h.name} (${kind}, ${Math.round(h.durationMs)}ms, voice ${h.avgDb.toFixed(0)}dB) "${text}"${laugh ? ' [laughing]' : ''}${kind === 'turn' && !free ? ' (into the conversation)' : kind !== 'turn' ? ' (let pass)' : ''}`);
+      memory?.heard({ text, kind, source: 'voice', durationMs: h.durationMs, speakerId: h.userId, name: h.name, voice: { emotion: h.tags?.emotion, event: h.tags?.event } });
+      if (kind === 'backchannel') return;
+      const line = mark(h.name, text);
+      if (free) talker.hear(line);
+      else dialogue.push({ role: 'user', text: line });
+    });
+
+    const chat =(text: string, from?: string) => {
       const name = from ? (settings.speakerNames[from] ?? from) : undefined;
       say(`${name ?? 'owner'} (text) "${text}"`);
       tone.note = '';
