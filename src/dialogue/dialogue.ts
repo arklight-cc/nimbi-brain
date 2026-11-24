@@ -121,6 +121,8 @@ export function describeAgo(ms: number, lang: Lang): string {
  */
 export class Dialogue {
   private history: Utterance[] = [];
+  /** The secret word her last reply was stopped before ("Filtered."), to tell her with the next one. */
+  private slipped = '';
   private size = 0;
   private readonly system: string;
   private readonly speaker: ReturnType<typeof speakers>;
@@ -179,6 +181,7 @@ export class Dialogue {
     // a secret about to slip out: cut before it, catch herself, and say no more (2026-11-25, the owner's idea)
     const secrets = opts.context?.secrets ?? [];
     const slip = persona.dialogue.slip;
+    const self = this;
     const sentences = function* (texts: string[]) {
       for (const raw of texts) {
         if (full) {
@@ -189,6 +192,7 @@ export class Dialogue {
         const hit = secrets.length && slip ? secretAt(t, secrets) : -1;
         if (hit >= 0) {
           full = true;
+          self.slipped = secrets.find((k) => k && t.indexOf(k) === hit) ?? '';
           yield { type: 'sentence' as const, text: `${t.slice(0, hit).trimEnd()}${slip}`, index: index++, ms: ms() };
           continue;
         }
@@ -312,7 +316,10 @@ export class Dialogue {
       proactive === 'greet' ? d.turnGreet : proactive === 'arrive' ? d.turnArrive : proactive === 'dm' ? d.turnDm : proactive === 'more' ? d.turnMore : proactive ? d.turnSilence : '';
     // phrases used again and again in recent replies (counted by code)
     const repeat = repeatNote(this.history.filter((u) => u.role === 'assistant').map((u) => u.text), this.o.persona, lang);
-    const note = fill(d.note, { note: `${when}${this.whoNote(out, userText)}${ctx.note ?? ''}${turnNote}${repeat}` });
+    // her last reply was stopped at a secret: she is told, once (how she takes it is hers; 2026-11-25, the owner)
+    const filtered = this.slipped && d.slipNote ? fill(d.slipNote, { word: this.slipped }) : '';
+    this.slipped = '';
+    const note = fill(d.note, { note: `${when}${this.whoNote(out, userText)}${filtered}${ctx.note ?? ''}${turnNote}${repeat}` });
     out.push({ role: 'user', text: `${memory}${topics}${body}${note}` });
     return out;
   }

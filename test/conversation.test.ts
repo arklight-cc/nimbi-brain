@@ -66,6 +66,14 @@ describe('the conversation', () => {
     const ev = await drain(dialogue(fakeLlm('⟦react neutral⟧\nそういえばね。たなかが転職するんだって。びっくりだよね。')).reply('なんかあった？', { context: { secrets: ['転職'] } }));
     const said = ev.filter((e) => e.type === 'sentence').map((e) => (e as { text: string }).text);
     expect(said).toEqual(['そういえばね。', 'たなかが……あ、内緒だった。']);
+    // she is told with the next reply, once
+    const seen: LlmRequest[] = [];
+    const d = dialogue(fakeLlm('⟦react neutral⟧\nたなかが転職するんだって。', seen));
+    await drain(d.reply('なんかあった？', { context: { secrets: ['転職'] } }));
+    await drain(d.reply('え？'));
+    await drain(d.reply('ふーん'));
+    expect(seen[1]!.messages.at(-1)!.text).toContain('転職で止められた。');
+    expect(seen[2]!.messages.at(-1)!.text).not.toContain('止められた');
     expect(secretAt('ねえ転職と引っ越し', ['引っ越し', '転職'])).toBe(2);
     expect(secretAt('なにもない', ['転職'])).toBe(-1);
   });
