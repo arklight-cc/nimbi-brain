@@ -91,6 +91,38 @@ describe('the conversation log', () => {
     await again.k.stop();
   });
 
+  it('a conversation per place; each ends on its own after the gap; people by id and name', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'memory-'));
+    let t = 1_000_000;
+    const log = await ConversationLog.open(join(dir, 'log.db'), { channelId: 'main', sessionGapMs: 1000, now: () => t });
+    log.addUser({ text: 'ただいま', source: 'voice' });
+    log.addUser({ text: 'やっほー', source: 'text', speakerId: 'u2', place: 'dm:u2' });
+    log.addAssistant({ text: 'おかえり', interrupted: false });
+    log.addAssistant({ text: 'やっほー、だれ？', interrupted: false, place: 'dm:u2' });
+    const main = log.sessionId!;
+    const dm = log.sessionIn('dm:u2')!;
+    expect(dm).not.toBe(main);
+    expect(log.turns(main).map((r) => r.text)).toEqual(['ただいま', 'おかえり']);
+    expect(log.turns(dm).map((r) => r.text)).toEqual(['やっほー', 'やっほー、だれ？']);
+    t += 600;
+    log.addUser({ text: 'でさ', source: 'voice' });
+    t += 600; // the DM has been quiet for the gap, the main place not
+    expect(log.endIdle()).toEqual([dm]);
+    expect(log.sessionIn('dm:u2')).toBeNull();
+    expect(log.sessionId).toBe(main);
+    log.setPerson('u2', 'たなか');
+    t += 1;
+    log.setPerson('u2', 'タナカ');
+    expect(log.personName('u2')).toBe('タナカ');
+    expect(log.personId('タナカ')).toBe('u2');
+    expect(log.personId('たなか')).toBeNull();
+    log.close();
+    // after a restart, the main place goes on (it was recent)
+    const again = await ConversationLog.open(join(dir, 'log.db'), { channelId: 'main', sessionGapMs: 1000, now: () => t });
+    expect(again.sessionId).toBe(main);
+    again.close();
+  });
+
   it('opens the same tables the old bot made', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'memory-'));
     const log = await ConversationLog.open(join(dir, 'log.db'), { channelId: 'c', sessionGapMs: 1000 });
