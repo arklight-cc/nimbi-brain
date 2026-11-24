@@ -59,7 +59,7 @@ export type Utterance =
 export type ReplyContext = { earlier?: string; memory?: string; memoryAt?: 'system' | 'lastUser'; diary?: string; note?: string; topics?: string; relation?: string };
 
 /** Whose turn it is when she speaks first. */
-export type Proactive = boolean | 'silence' | 'greet' | 'arrive' | 'dm';
+export type Proactive = boolean | 'silence' | 'greet' | 'arrive' | 'dm' | 'more';
 
 const chars = (s: string) => [...s].length;
 
@@ -289,7 +289,7 @@ export class Dialogue {
     const topics = ctx.topics ? `${ctx.topics}\n\n` : '';
     const body = userText ? `${userText}\n\n` : '';
     const turnNote =
-      proactive === 'greet' ? d.turnGreet : proactive === 'arrive' ? d.turnArrive : proactive === 'dm' ? d.turnDm : proactive ? d.turnSilence : '';
+      proactive === 'greet' ? d.turnGreet : proactive === 'arrive' ? d.turnArrive : proactive === 'dm' ? d.turnDm : proactive === 'more' ? d.turnMore : proactive ? d.turnSilence : '';
     // phrases used again and again in recent replies (counted by code)
     const repeat = repeatNote(this.history.filter((u) => u.role === 'assistant').map((u) => u.text), this.o.persona, lang);
     const note = fill(d.note, { note: `${when}${this.whoNote(out, userText)}${ctx.note ?? ''}${turnNote}${repeat}` });

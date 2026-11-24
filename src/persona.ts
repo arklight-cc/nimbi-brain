@@ -174,8 +174,23 @@ export const personaSchema = z
         /** {sec}, {usual}: followUsual when their usual pace is known. */
         followHint: z.string(),
         followUsual: z.string(),
-        /** A reply in text goes out in pieces, as people do: the chance to start a new message after each sentence. */
-        pieceChance: z.number().min(0).max(1).default(0.7),
+        /** With every message in text: one message is short (more can follow). */
+        oneNote: z.string().default(''),
+        /**
+         * One more message right after hers, made anew, as people write in bursts (textTalk.ts moreChance):
+         *   P = 1 / (1 + e^-(bias + closeness·stage + mood·(mood - mood base))) × decay^(messages so far - 1)
+         * and no more than max messages in a row.
+         */
+        more: z
+          .object({
+            bias: z.number().default(-0.3),
+            closeness: z.number().default(0.3),
+            mood: z.number().default(3),
+            decay: z.number().min(0).max(1).default(0.5),
+            max: z.number().int().positive().default(4),
+          })
+          .strict()
+          .default({}),
       })
       .strict()
       .optional(),
@@ -362,6 +377,8 @@ export const personaSchema = z
         turnGreet: z.string(),
         turnArrive: z.string(),
         turnDm: z.string(),
+        /** In text, right after her own message: one more, or nothing. */
+        turnMore: z.string().default(''),
         /** With a greeting or a word on being called in: when they last talked ({ago}). Empty: not said. */
         lastTalk: z.string().default(''),
         /** The same when they have never talked. */

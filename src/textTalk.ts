@@ -7,11 +7,16 @@
  * - An invitation to a call: the reply decides (join in the header), she joins the owner's call.
  * - The owner stops answering: after the header's wait, a judge (follow-judge.md) scores whether one more
  *   message is natural; at most one, then she waits for them. Not sooner than 1.5 times their usual pace.
+ * - One message is short; right after it, dice decide whether she writes one more, made anew (moreChance:
+ *   less likely with each in a row), as people write in bursts (2026-11-25, the owner's idea). A message
+ *   from the owner stops the burst.
  */
 import { parseSection, z, type ModuleContext, type NimbiModule, type TextPlace, type TextService } from '@arklight/nimbi-kernel';
 import type { Dialogue, Proactive, ReplyContext } from './dialogue/dialogue.ts';
 import type { Header } from './dialogue/header.ts';
 import { speakScore } from './initiative.ts';
+import { sigmoid } from './liveliness.ts';
+import type { Persona } from './persona.ts';
 import { fill } from './text.ts';
 
 const perStage = z.tuple([z.number().nonnegative(), z.number().nonnegative(), z.number().nonnegative(), z.number().nonnegative()]);
@@ -46,23 +51,12 @@ export function typingMs(text: string, rnd: () => number = Math.random): number 
   return Math.round(Math.min(15_000, 400 + rnd() * 800 + (chars / perSec) * 1000));
 }
 
-/**
- * A text reply cut into messages, as people send them: after each sentence a new message with the given
- * chance (stops: the language's full stops; line breaks always cut).
- */
-export function splitPieces(text: string, stops: string, chance: number, rnd: () => number = Math.random): string[] {
-  const esc = stops.replace(/[\]\\^-]/g, '\\$&');
-  const after = new RegExp(`(?<=[${esc}])(?![${esc}])`, 'u');
-  const out: string[] = [];
-  for (const line of text.split(/\n+/)) {
-    let fresh = true;
-    for (const s of line.split(after).map((x) => x.trim()).filter(Boolean)) {
-      if (!fresh && rnd() >= chance) out[out.length - 1] += s;
-      else out.push(s);
-      fresh = false;
-    }
-  }
-  return out;
+type MoreWeights = NonNullable<Persona['text']>['more'];
+
+/** The chance to write one more message right after hers (sent: messages in a row so far, at least 1). */
+export function moreChance(w: MoreWeights, o: { stage: number; mood: number; moodBase: number; sent: number }): number {
+  if (o.sent >= w.max) return 0;
+  return sigmoid(w.bias + w.closeness * o.stage + w.mood * (o.mood - o.moodBase)) * w.decay ** (o.sent - 1);
 }
 
 /** Waits; false when the signal stopped it. */
@@ -170,21 +164,35 @@ export class TextTalkModule implements NimbiModule {
       }
     };
     const send = async (p: TextPlace, s: string) => text.send(p, s).catch((e: unknown) => log(`cannot send to ${label(p)}: ${e instanceof Error ? e.message : String(e)}`));
-    /** A reply cut into messages (2026-11-25, the owner: not one big block). */
-    const piecesOf = (s: string) => (s ? splitPieces(s, lang.sentences.stops, t.pieceChance, rnd) : []);
+    // ---- one more message right after hers (a burst; 2026-11-25, the owner: not one big block) ----
+    const moodNow = () => (ctx.services.has('mood') ? ctx.services.get('mood').value : persona.mood.base);
     /**
-     * Sends the first piece, then types and sends the rest. Once the first is out she finishes, as people do
-     * (a new message from the owner meanwhile is answered on its own).
+     * After a message of hers: dice decide whether she writes one more, made anew; again after that, less likely
+     * each time. A message from the owner (it aborts ac) ends it. Gives the last header (for the wait).
      */
-    const sendPieces = async (at: Place, pieces: string[]) => {
-      if (at.local) return;
-      const keepOn = new AbortController().signal;
-      for (const [i, p] of pieces.entries()) {
-        if (i > 0) await typeFor(at.place, p, keepOn);
-        await send(at.place, p);
+    const burst = async (at: Place, ac: AbortController, last: Header | undefined): Promise<Header | undefined> => {
+      for (let sent = 1; ; sent++) {
+        const p = moreChance(t.more, { stage: stageIndex(), mood: moodNow(), moodBase: persona.mood.base, sent });
+        const pct = `${Math.round(p * 100)}%`;
+        if (rnd() >= p) {
+          if (p > 0) log(`  not writing more (${pct})`);
+          return last;
+        }
+        const r = await replyText(dialogue, '', { proactive: 'more', context: { note: `${placeNote(at.place)}${t.oneNote}` }, signal: ac.signal });
+        if (ac.signal.aborted) return last;
+        if (!r.text.trim()) {
+          log(`  was going to write more (${pct}), but had nothing to add`);
+          return last;
+        }
+        if (!(at.local ? !ac.signal.aborted : await typeFor(at.place, r.text, ac.signal))) return last;
+        dialogue.record({ user: '', assistant: r.text, cut: false, header: r.header }, { assistant: keep(r.text, r.header) });
+        ctx.bus.emit('brain.said', { said: r.text, proactive: true, move: r.header?.move, mood: r.header?.mood, wait: r.header?.wait, act: r.header?.act, via: 'text' });
+        log(`her (${label(at.place)}, one more right after, ${pct}${r.header?.found ? `, ${r.header.move}, ${r.header.mood}` : ''}) "${r.text}"`);
+        if (!at.local) await send(at.place, r.text);
+        pace.lastSentAt = Date.now();
+        last = r.header;
       }
     };
-    const shown = (pieces: string[]) => (pieces.length > 1 ? ` (in ${pieces.length} messages)` : '');
 
     // ---- one more message when the owner stops answering ----
     /** The owner's last five answer times (ms), and when she last sent. */
@@ -257,13 +265,12 @@ export class TextTalkModule implements NimbiModule {
         // even when she decides not to, nothing more until they write (at most two in a row)
         follow.spokeUp = true;
         if (!r.text.trim()) return void log(`  was going to send one more in ${label(at.place)}, but did not`);
-        const pieces = piecesOf(r.text);
-        if (!(at.local ? !ac.signal.aborted : await typeFor(at.place, pieces[0]!, ac.signal))) return;
+        if (!(at.local ? !ac.signal.aborted : await typeFor(at.place, r.text, ac.signal))) return;
         follow.ac = null;
         dialogue.record({ user: '', assistant: r.text, cut: false, header: r.header }, { assistant: keep(r.text, r.header) });
         ctx.bus.emit('brain.said', { said: r.text, proactive: true, move: r.header?.move, mood: r.header?.mood, wait: r.header?.wait, act: r.header?.act, via: 'text' });
-        log(`her (${label(at.place)}, one more after ${Math.round(follow.sec)} s without an answer${r.header?.found ? `, ${r.header.move}, ${r.header.mood}` : ''}) "${pieces.join(' / ')}"${shown(pieces)}`);
-        await sendPieces(at, pieces);
+        log(`her (${label(at.place)}, one more after ${Math.round(follow.sec)} s without an answer${r.header?.found ? `, ${r.header.move}, ${r.header.mood}` : ''}) "${r.text}"`);
+        if (!at.local) await send(at.place, r.text);
         pace.lastSentAt = Date.now();
       } catch (e) {
         if (!ac.signal.aborted) log(`could not make one more message in ${label(at.place)}: ${e instanceof Error ? e.message : String(e)}`);
@@ -290,7 +297,7 @@ export class TextTalkModule implements NimbiModule {
       state.pending = user;
       // maybe an invitation: if she joins, she writes join (if the owner is in no call, she tells them to join one first)
       const invited = callRequest?.test(user) ?? false;
-      const note = `${placeNote(at.place)}${at.local ? '' : t.reactionNote}${invited ? (voice()?.ownerChannel() ? t.callIn : t.callOut) : ''}`;
+      const note = `${placeNote(at.place)}${t.oneNote}${at.local ? '' : t.reactionNote}${invited ? (voice()?.ownerChannel() ? t.callIn : t.callOut) : ''}`;
       try {
         // the time to read (the reply is made meanwhile)
         const read = at.local ? Promise.resolve(true) : pause(readMs(rnd), ac.signal);
@@ -302,23 +309,36 @@ export class TextTalkModule implements NimbiModule {
           log(`  reacting in ${where}: ${r.header.emoji}`);
           if (!at.local) await text.react(at.messageId, at.place, r.header.emoji).catch((e: unknown) => log(`  cannot react: ${e instanceof Error ? e.message : String(e)}`));
         }
-        // "typing..." while typing the first message (a new message meanwhile makes it again, together)
-        const pieces = piecesOf(r.text);
-        if (pieces.length && !(at.local ? !ac.signal.aborted : await typeFor(at.place, pieces[0]!, ac.signal))) return;
+        // "typing..." while typing (a new message meanwhile makes it again, together)
+        if (r.text && !(at.local ? !ac.signal.aborted : await typeFor(at.place, r.text, ac.signal))) return;
         state.pending = '';
         state.ac = null;
         const userId = memory()?.takeUserId();
         dialogue.record({ user, assistant: r.text, cut: false, header: r.header }, { user: userId, assistant: r.text ? keep(r.text, r.header) : undefined });
         ctx.bus.emit('brain.said', { said: r.text, proactive: false, move: r.header?.move, mood: r.header?.mood, wait: r.header?.wait, act: r.header?.act, via: 'text' });
-        log(r.text ? `her (${where}${r.header?.found ? `, ${r.header.move}, ${r.header.mood}` : ''}) "${pieces.join(' / ')}"${shown(pieces)}` : `her (${where}) (wrote no reply)`);
-        if (pieces.length) {
-          await sendPieces(at, pieces);
+        log(r.text ? `her (${where}${r.header?.found ? `, ${r.header.move}, ${r.header.mood}` : ''}) "${r.text}"` : `her (${where}) (wrote no reply)`);
+        if (r.text) {
+          if (!at.local) await send(at.place, r.text);
           pace.lastSentAt = Date.now();
         }
         if (r.header?.act === 'join') {
           // invited: no follow-up, she joins
           if (!(await presence()?.joinOwner(`called in ${where}`, { arrive: true }))) log('  said she would join, but the owner is in no call');
-        } else scheduleFollow(r.header?.wait);
+          return;
+        }
+        // maybe one more, and another (a new message from the owner ends it)
+        let last = r.header;
+        if (r.text) {
+          const more = new AbortController();
+          state.ac = more;
+          last = await burst(at, more, r.header).catch((e: unknown) => {
+            if (!more.signal.aborted) log(`could not make one more message in ${where}: ${e instanceof Error ? e.message : String(e)}`);
+            return r.header;
+          });
+          if (state.ac === more) state.ac = null;
+          if (more.signal.aborted) return;
+        }
+        scheduleFollow(last?.wait);
       } catch (e) {
         if (ac.signal.aborted) return;
         state.pending = '';

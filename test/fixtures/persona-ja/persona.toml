@@ -50,6 +50,7 @@ turnArrive = "入ったところ。"
 lastTalk = "前に話したのは{ago}。"
 firstTalk = "初めて話す。"
 turnDm = "DM を考える番。"
+turnMore = "もう1通打つ番。"
 ownerUnknown = "ユーザー"
 whoRule = "［名前］はその人、ほかは{owner}。{now}"
 whoOther = "いまは「{cur}」。{owner}ではない。"
@@ -91,6 +92,10 @@ called = "（呼ばれた）"
 followNote = "{sec}秒返事がない。"
 followHint = "（{sec}秒返事がない。{usual}）"
 followUsual = "ふだん{sec}秒。"
+
+# one more message right after hers: rare here, so the other tests send one message (a test of it sets the dice low)
+[text.more]
+bias = -5
 
 [dm]
 absent = "{days}日話していない。"

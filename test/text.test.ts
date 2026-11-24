@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Kernel, type LlmRequest, type NimbiModule, type TextPlace } from '@arklight/nimbi-kernel';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { Dialogue, loadLang, loadPersona, MemoryModule, PersonaModule, readMs, splitPieces, TextTalkModule, typicalDelay, typingMs } from '../src/index.ts';
+import { Dialogue, loadLang, loadPersona, MemoryModule, PersonaModule, moreChance, readMs, TextTalkModule, typicalDelay, typingMs } from '../src/index.ts';
 
 const fixtures = join('test', 'fixtures');
 const persona = loadPersona(join(fixtures, 'persona-ja'));
@@ -88,18 +88,34 @@ describe('talking in text', () => {
     await t.k.stop();
   });
 
-  it('a longer reply goes out in pieces, each typed; the record keeps it whole', async () => {
-    // the dice say 0.5 and the chance is 0.7: a new message after every sentence
-    const t = setup({ ゲーム: '⟦tease smug⟧\nまたゲーム？ほんと好きだね。\nたまには外に出なよ。' }, { config: { follow: false } });
+  it('one more message, made anew, and another, until the dice or max say stop; each recorded', async () => {
+    // the test persona's chance is about 1% and halves each time; dice of 0.001 say yes until max (4 in a row)
+    const t = setup({ ゲーム: '⟦tease smug⟧\nまたゲーム？', もう1通: '⟦react neutral⟧\nほんと好きだね。' }, { random: 0.001, config: { follow: false } });
     await t.k.start();
     t.msg('ゲームしてた');
-    await vi.advanceTimersByTimeAsync(readMs(() => 0.5) + typingMs('またゲーム？', () => 0.5) + 10);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(t.s.sent).toEqual(['DM: またゲーム？', 'DM: ほんと好きだね。', 'DM: ほんと好きだね。', 'DM: ほんと好きだね。']);
+    expect(t.seen.at(-1)!.messages.at(-1)!.text).toContain('もう1通打つ番。');
+    expect(t.dialogue.lines.map((l) => [l.role, l.text])).toEqual([
+      ['user', 'ゲームしてた'],
+      ['assistant', 'またゲーム？'],
+      ['assistant', 'ほんと好きだね。'],
+      ['assistant', 'ほんと好きだね。'],
+      ['assistant', 'ほんと好きだね。'],
+    ]);
+    await t.k.stop();
+  });
+
+  it('a message from the owner ends the burst, and is answered', async () => {
+    const t = setup({ ゲーム: '⟦tease smug⟧\nまたゲーム？', もう1通: '⟦react neutral⟧\nほんと好きだね。それでさ、きょうは何時間やってたの？', 寝る: '⟦react neutral⟧\nおやすみ。' }, { random: 0.001, config: { follow: false } });
+    await t.k.start();
+    t.msg('ゲームしてた');
+    await vi.advanceTimersByTimeAsync(readMs(() => 0.001) + typingMs('またゲーム？', () => 0.001) + 100);
     expect(t.s.sent).toEqual(['DM: またゲーム？']);
-    await vi.advanceTimersByTimeAsync(typingMs('ほんと好きだね。', () => 0.5));
-    expect(t.s.sent).toEqual(['DM: またゲーム？', 'DM: ほんと好きだね。']);
-    await vi.advanceTimersByTimeAsync(typingMs('たまには外に出なよ。', () => 0.5));
-    expect(t.s.sent).toEqual(['DM: またゲーム？', 'DM: ほんと好きだね。', 'DM: たまには外に出なよ。']);
-    expect(t.dialogue.lines.map((l) => l.text)).toEqual(['ゲームしてた', 'またゲーム？ほんと好きだね。たまには外に出なよ。']);
+    t.msg('もう寝る'); // while she types the next one
+    await vi.advanceTimersByTimeAsync(60_000);
+    // the burst stopped; her answer comes next (and a burst after it, as these dice allow)
+    expect(t.s.sent.slice(0, 2)).toEqual(['DM: またゲーム？', 'DM: おやすみ。']);
     await t.k.stop();
   });
 
@@ -253,13 +269,13 @@ describe('the dm command', () => {
   });
 });
 
-describe('pieces', () => {
-  it('cuts after sentences by chance; line breaks always cut; marks stay with their sentence', () => {
-    const stops = lang.sentences.stops;
-    expect(splitPieces('え？ほんとに！？すごいじゃん。', stops, 1)).toEqual(['え？', 'ほんとに！？', 'すごいじゃん。']);
-    expect(splitPieces('え？ほんとに！？すごいじゃん。', stops, 0)).toEqual(['え？ほんとに！？すごいじゃん。']);
-    expect(splitPieces('ふーん\nで、どうしたの', stops, 0)).toEqual(['ふーん', 'で、どうしたの']);
-    const rolls = [0.9, 0.1];
-    expect(splitPieces('あ。い。う。', stops, 0.5, () => rolls.shift()!)).toEqual(['あ。い。', 'う。']);
+describe('one more message', () => {
+  it('the chance: closeness and high spirits raise it; halved with each in a row; none past max', () => {
+    const w = { bias: -0.3, closeness: 0.3, mood: 3, decay: 0.5, max: 4 };
+    const at = (o: { stage?: number; mood?: number; sent?: number }) => Math.round(moreChance(w, { stage: 2, mood: 0.3, moodBase: 0.3, sent: 1, ...o }) * 100);
+    expect([1, 2, 3].map((sent) => at({ sent }))).toEqual([57, 29, 14]);
+    expect(at({ sent: 4 })).toBe(0);
+    expect(at({ mood: 0.6 })).toBe(77);
+    expect(at({ stage: 0 })).toBe(43);
   });
 });
