@@ -83,7 +83,7 @@ export class RecallModule implements NimbiModule {
         ),
         DEFAULT_RECALL.absMin,
       );
-      let block = memoryBlock(w, r, { diary: store.diary().length > 0, newer, owner: settings.userName });
+      let block = memoryBlock(w, r, { diary: store.diary().length > 0, newer, owner: settings.userName, otherNames: Object.values(settings.speakerNames) });
       let found = { none: 'none', ambiguous: `unclear (${r.top.map((t) => t.item.memory.kind).join(', ')})`, confident: `"${r.top[0]?.item.memory.kind}"` }[r.verdict];
       if (newer.length) found += ` and ${newer.length} newer from this call`;
       let selfKeys: string[] = [];

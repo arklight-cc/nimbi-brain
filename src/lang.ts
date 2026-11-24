@@ -40,6 +40,8 @@ export const langSchema = z.object({
    * cleanup (headers, emoji, markdown). [pattern, replacement]; patterns use the u and g flags.
    */
   speakable: z.array(z.tuple([regex, z.string()])).default([]),
+  /** A short sentence synthesized once at start and thrown away, so the first reply is not slow. Empty: none. */
+  warmupText: z.string().default(''),
   /** A reply that opens with this is a stage note (such as "(listened quietly)"), not speech. */
   notePrefix: z.string().default('('),
   /** Words that show talk about time or dates (then the current time is noted). A regular expression. */

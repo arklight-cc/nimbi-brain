@@ -10,6 +10,9 @@ speakable = [
   ['\?', '？'],
 ]
 
+# read once at start and thrown away, so the first reply is not slow
+warmupText = "あ。"
+
 [sentences]
 end = "。！？!?…♪"
 trail = "。！？!?…♪」』）)"

@@ -14,6 +14,12 @@ export const personaConfigSchema = z.object({
   name: z.string().default(''),
   /** What she calls the owner. Empty: no name is used. */
   userName: z.string().default(''),
+  /**
+   * People other than the owner who speak (their id -> what she calls them; 2026-11-19). `claude` is Claude,
+   * talking through the claude command. Their lines are marked with the name for the reply model, and memory
+   * keeps them apart from the owner's.
+   */
+  speakerNames: z.record(z.string(), z.string()).default({ claude: 'Claude' }),
   /** The owner's own additions to her instructions. */
   extraPrompt: z.string().default(''),
 });

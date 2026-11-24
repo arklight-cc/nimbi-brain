@@ -133,7 +133,7 @@ function fakeLlm(replies: Record<string, string>, seen: LlmRequest[]): LlmProvid
 
 const provider = (id: string, impl: unknown): NimbiModule => ({ id, provides: [id], needs: [], start: async (ctx) => ctx.services.provide(id as never, impl as never), stop: async () => {} });
 
-async function setup(replies: Record<string, string> = {}, talk: Record<string, unknown> = {}, o: { memory?: boolean } = {}) {
+async function setup(replies: Record<string, string> = {}, talk: Record<string, unknown> = {}, o: { memory?: boolean; tts?: unknown } = {}) {
   let t = 0;
   const now = () => t;
   const sp = fakeSpeech();
@@ -141,11 +141,12 @@ async function setup(replies: Record<string, string> = {}, talk: Record<string, 
   const seen: LlmRequest[] = [];
   const llm = fakeLlm(replies, seen);
   const k = new Kernel({
-    config: { persona: { dir: join(fixtures, 'persona-ja'), langDir: join(fixtures, 'lang-ja') }, talk: { pauseMs: { sentence: [0, 0], ellipsis: [0, 0] }, ...talk } },
+    config: { persona: { dir: join(fixtures, 'persona-ja'), langDir: join(fixtures, 'lang-ja') }, talk: { warmup: false, pauseMs: { sentence: [0, 0], ellipsis: [0, 0] }, ...talk } },
     dataRoot: mkdtempSync(join(tmpdir(), 'talk-')),
   });
   k.add(new PersonaModule(), new MoodModule(), new TalkModule({ now }), provider('speech', sp.speech), provider('hearing', he.hearing), provider('llm', { forRole: () => llm }));
   if (o.memory) k.add(new MemoryModule());
+  if (o.tts) k.add(provider('tts', o.tts));
   await k.start();
   let id = 0;
   /** The owner says something: start, stop, end (quick text; accurate text if different). */
@@ -317,6 +318,34 @@ describe('the voice conversation', () => {
     expect(await s.k.commands.exec('forget', owner, io)).toBe(0);
     expect(await s.k.commands.exec('mood', owner, io)).toBe(0);
     expect(out).toEqual(['stopped', 'forgot the conversation', 'mood 0.3 (baseline 0.3); talked over, she stops after about 1.4 s, or 0.7 s with a stop word']);
+    await s.k.stop();
+  });
+
+  it('claude: kept as Claude, marked with the name for the reply, and closeness is about Claude', async () => {
+    const s = await setup({ こんにちは: '⟦react neutral⟧\nどうも。' }, {}, { memory: true });
+    const io = { out: () => {}, err: () => {} };
+    expect(await s.k.commands.exec('claude こんにちは', owner, io)).toBe(0);
+    await flush();
+    s.sp.finish();
+    await flush();
+    const log = s.k.services.get('memory').log!;
+    expect(log.turns(log.sessionId!).filter((r) => r.role === 'user').map((r) => [r.speaker_id, r.text])).toEqual([['claude', 'こんにちは']]);
+    const last = s.seen.at(-1)!.messages.at(-1)!.text;
+    expect(last).toContain('［Claude］こんにちは');
+    expect(s.logs()).toContain('Claude (text) "こんにちは"');
+    expect(s.k.services.get('memory').closenessFor('［Claude］こんにちは')).toContain('Claude');
+    await s.k.stop();
+  });
+
+  it('warms up at start: one token with the real persona, one sentence of speech, both thrown away', async () => {
+    const synths: string[] = [];
+    const s = await setup({}, { warmup: true }, { tts: { name: 'fake', synth: async (r: { text: string; move?: string }) => (synths.push(`${r.text}/${r.move}`), {}), listVoices: async () => [] } });
+    await flush();
+    expect(s.seen).toHaveLength(1);
+    expect(s.seen[0]!.maxOutputTokens).toBe(1);
+    expect(synths).toEqual(['あ。/react']);
+    expect(s.sp.said()).toEqual([]);
+    expect(s.logs().some((m) => /^warm-up: language model OK, speech OK \(\d+ ms\)$/.test(m))).toBe(true);
     await s.k.stop();
   });
 

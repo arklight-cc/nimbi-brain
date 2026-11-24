@@ -223,7 +223,7 @@ export class MemoryModule implements NimbiModule {
           const who = name ?? settings.userName;
           return who ? fill(c.partner, { name: who }) : c.partnerUnknown;
         }
-        const id = name ?? cfg.ownerId;
+        const id = name ? (Object.entries(settings.speakerNames).find(([, n]) => n === name)?.[0] ?? name) : cfg.ownerId;
         // first meeting, or how many days: by when they last spoke before this call (no memory at all: first meeting; 2026-11-19)
         const sid = service.currentSession() ?? self.log.sessionId;
         const start = sid ? (self.log.turnsAfter(sid, 0)[0]?.started_at ?? now()) : now();
@@ -305,6 +305,8 @@ export class MemoryModule implements NimbiModule {
             // the last topic may still be going on: it waits for the next time
             holdLastTopic: true,
             character: cfg.feelings ? personaTraits(persona, settings) : undefined,
+            // lines of people other than the owner go to the extraction model under their names
+            names: settings.speakerNames,
           });
           for (const r of reports) out.info(describeExtract(r));
           added = reports.some((r) => r.events.length > 0);
@@ -318,7 +320,7 @@ export class MemoryModule implements NimbiModule {
         // the diary: ended calls' days, made again from that day's raw conversation (no model call without new lines)
         if (all && !signal.aborted) {
           try {
-            const r = await buildDiary(w, llm, log, store, { exclude: service.currentSession(), signal, now: now() });
+            const r = await buildDiary(w, llm, log, store, { exclude: service.currentSession(), signal, now: now(), names: settings.speakerNames });
             for (const b of r.built) out.info(`wrote the diary (${b.day}, from ${b.chars} characters): ${b.text}`);
           } catch (e) {
             if (!signal.aborted) out.warn(`cannot write the diary (trying again later): ${e instanceof Error ? e.message : String(e)}`);
@@ -330,13 +332,14 @@ export class MemoryModule implements NimbiModule {
             const rs = await assessPendingCloseness(w, llm, log, store, {
               ownerId: cfg.ownerId,
               ownerName: settings.userName,
+              names: settings.speakerNames,
               character: personaTraits(persona, settings),
               exclude: service.currentSession(),
               signal,
               now: now(),
             });
             for (const r of rs) {
-              const who = r.personId === cfg.ownerId ? 'the owner' : r.personId;
+              const who = r.personId === cfg.ownerId ? 'the owner' : (settings.speakerNames[r.personId] ?? r.personId);
               out.info(`closeness (${who}): ${r.change === 'closer' ? 'closer' : r.change === 'cooler' ? 'cooler' : 'the same'} ${Math.round(r.before)} -> ${Math.round(r.score)} (${r.stage}). ${r.reason}`);
             }
           } catch (e) {

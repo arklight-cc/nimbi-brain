@@ -1,5 +1,5 @@
 import { parseSection, z, type HearingService, type ModuleContext, type NimbiModule, type SpeechService } from '@arklight/nimbi-kernel';
-import { Dialogue, type ReplyContext } from '../dialogue/dialogue.ts';
+import { Dialogue, speakers, type ReplyContext } from '../dialogue/dialogue.ts';
 import { bargeInSchema, BargeInJudge, type Action, type UtteranceKind } from './judge.ts';
 import { pauseAfter, Talker, type ProactiveKind } from './talker.ts';
 import { Words } from './words.ts';
@@ -11,6 +11,11 @@ export const talkConfigSchema = z
   .object({
     /** She may answer with only a backchannel or stay quiet (aizuchi, silent). */
     through: z.boolean().default(true),
+    /**
+     * At start, one token from the language model (with the real persona) and one sentence of synthesis (the
+     * language pack's warmupText), both thrown away, so the first reply is not slow.
+     */
+    warmup: z.boolean().default(true),
     /** Longest reply (tokens). Spoken, so short. */
     maxOutputTokens: z.number().int().positive().default(200),
     /** A sentence shorter than this is read together with the next (not the first). */
@@ -67,8 +72,11 @@ export interface TalkService {
   /** What goes with a reply in text (the voice's laughter note is dropped). */
   textContext(said: string): Promise<ReplyContext | undefined>;
   proactiveContext(kind: ProactiveKind): Promise<ReplyContext | undefined>;
-  /** Text said in a call: answered aloud (the chat command, a DM while in the call). */
-  chat(text: string): void;
+  /**
+   * Text said in a call: answered aloud (the chat command, a DM while in the call). from: someone other than the
+   * owner ([persona] speakerNames; the claude command): kept under their id, and marked with their name for the reply.
+   */
+  chat(text: string, from?: string): void;
   /** The one conversation, shared by voice and text. */
   readonly dialogue: Dialogue;
   /** The conversation the model sees now (oldest first). */
@@ -100,7 +108,7 @@ export class TalkModule implements NimbiModule {
   readonly configSection = 'talk';
   readonly provides = ['talk'];
   readonly needs = ['persona', 'mood', 'llm', 'hearing', 'speech'];
-  readonly wants = ['memory'];
+  readonly wants = ['memory', 'tts'];
   private readonly now: () => number;
 
   constructor(opts: { now?: () => number } = {}) {
@@ -324,12 +332,15 @@ export class TalkModule implements NimbiModule {
       done(ignored ? 'dropped' : kind, text, h.durationMs, u.duringSpeech, laugh);
     });
 
-    const chat = (text: string) => {
-      say(`owner (text) "${text}"`);
+    const mark = speakers(lang).line;
+    const chat = (text: string, from?: string) => {
+      const name = from ? (settings.speakerNames[from] ?? from) : undefined;
+      say(`${name ?? 'owner'} (text) "${text}"`);
       tone.note = '';
-      memory?.heard({ text, kind: 'turn', source: 'text', durationMs: 0 });
+      memory?.heard({ text, kind: 'turn', source: 'text', durationMs: 0, speakerId: from });
       bus.emit('brain.heard', { kind: 'turn', text, durationMs: 0, duringSpeech: false, laughed: false, via: 'text' });
-      talker.hear(text);
+      // marked with the name, so the reply model does not take them for the owner
+      talker.hear(name ? mark(name, text) : text);
     };
     const service: TalkService = {
       get busy() {
@@ -350,7 +361,7 @@ export class TalkModule implements NimbiModule {
         return context(said);
       },
       proactiveContext,
-      chat: (text) => chat(text),
+      chat: (text, from) => chat(text, from),
       dialogue,
       get lines() {
         return dialogue.lines.map((u) => ({ role: u.role, text: u.text }));
@@ -358,6 +369,17 @@ export class TalkModule implements NimbiModule {
       yieldMs: () => ({ general: judge.needMs(false), stopWord: judge.needMs(true) }),
     };
     ctx.services.provide('talk', service);
+
+    if (cfg.warmup) {
+      const tts = ctx.services.has('tts') ? ctx.services.get('tts') : null;
+      void (async () => {
+        const t0 = performance.now();
+        const [m, v] = await Promise.allSettled([dialogue.warmup(), tts && lang.warmupText ? tts.synth({ text: lang.warmupText, move: 'react' }) : Promise.resolve(null)]);
+        const ok = (r: PromiseSettledResult<unknown>, none: string) =>
+          r.status === 'rejected' ? `failed (${r.reason instanceof Error ? r.reason.message : String(r.reason)})` : r.value === null ? none : 'OK';
+        say(`warm-up: language model ${ok(m, 'OK')}, speech ${ok(v, 'skipped')} (${Math.round(performance.now() - t0)} ms)`);
+      })();
+    }
 
     ctx.commands.register({
       name: 'stop',
@@ -386,6 +408,17 @@ export class TalkModule implements NimbiModule {
         const text = args.join(' ').trim();
         if (!text) throw new Error('wants something to say');
         chat(text);
+      },
+    });
+    ctx.commands.register({
+      name: 'claude',
+      usage: 'claude <text>',
+      summary: 'Claude says something to her in text (kept as Claude, not the owner; she answers aloud)',
+      permission: 'talk',
+      run: ({ args }) => {
+        const text = args.join(' ').trim();
+        if (!text) throw new Error('wants something to say');
+        chat(text, 'claude');
       },
     });
   }
