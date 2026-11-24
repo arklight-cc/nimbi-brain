@@ -261,7 +261,8 @@ export class InitiativeModule implements NimbiModule {
     ctx.bus.on('voice.joined', () => {
       pro.farewell = false;
     });
-    ctx.bus.on('text.typing', () => {
+    ctx.bus.on('text.typing', ({ from }) => {
+      if (from && !from.owner) return;
       pro.typingAt = Date.now();
     });
   }

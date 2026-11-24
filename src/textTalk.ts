@@ -231,7 +231,8 @@ export class TextTalkModule implements NimbiModule {
       startFollowTimer();
     };
     // the owner is typing: the wait starts over
-    ctx.bus.on('text.typing', () => {
+    ctx.bus.on('text.typing', ({ from }) => {
+      if (from && !from.owner) return;
       if (follow.timer) startFollowTimer();
     });
     const state = { ac: null as AbortController | null, pending: '' };
@@ -361,7 +362,9 @@ export class TextTalkModule implements NimbiModule {
 
     // a channel: after a mention, everything the owner says there for a while
     const channelUntil = new Map<string, number>();
-    ctx.bus.on('text.message', ({ id, place, text: said, mentioned }) => {
+    ctx.bus.on('text.message', ({ id, place, text: said, mentioned, from }) => {
+      // only the owner, until talking with others is in (the driver may already let others through)
+      if (from && !from.owner) return;
       if (place.kind === 'dm') {
         if (said.trim()) void answer(said.trim(), { place, messageId: id });
         return;

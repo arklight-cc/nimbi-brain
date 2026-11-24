@@ -10,6 +10,7 @@ const persona = loadPersona(join(fixtures, 'persona-ja'));
 const lang = loadLang(join(fixtures, 'lang-ja'));
 const provider = (id: string, impl: unknown): NimbiModule => ({ id, provides: [id], needs: [], start: async (ctx) => ctx.services.provide(id as never, impl as never), stop: async () => {} });
 const DM: TextPlace = { kind: 'dm' };
+const OWNER = { id: 'owner', name: 'あなた', owner: true };
 const CH: TextPlace = { kind: 'channel', channelId: 'ch1', name: 'general' };
 
 function setup(replies: Record<string, string>, o: { score?: string; random?: number; config?: Record<string, unknown>; noText?: boolean } = {}) {
@@ -60,7 +61,7 @@ function setup(replies: Record<string, string>, o: { score?: string; random?: nu
     provider('voice', { get channelId() { return s.channel; }, ownerChannel: () => s.owner }),
     provider('presence', { joinOwner: async (why: string) => (s.joins.push(why), s.owner !== null), leave: () => {} }),
   );
-  const msg = (text: string, place: TextPlace = DM, mentioned = false, id = 'm1') => k.bus.emit('text.message', { id, place, text, mentioned });
+  const msg = (text: string, place: TextPlace = DM, mentioned = false, id = 'm1') => k.bus.emit('text.message', { id, place, text, mentioned, from: OWNER });
   return { k, s, seen, msg, dialogue };
 }
 
@@ -201,7 +202,7 @@ describe('talking in text', () => {
     await t.k.start();
     t.msg('ねむい');
     await vi.advanceTimersByTimeAsync(13_000); // sent at about 3.1 s; the wait ends at about 13.1 s
-    t.k.bus.emit('text.typing', { place: DM });
+    t.k.bus.emit('text.typing', { place: DM, from: OWNER });
     await vi.advanceTimersByTimeAsync(9000);
     expect(t.seen.filter((r) => r.system[0]!.text.startsWith('もう1通'))).toHaveLength(0);
     await vi.advanceTimersByTimeAsync(2000);
