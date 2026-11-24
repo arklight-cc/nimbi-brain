@@ -136,21 +136,27 @@ export class RecallModule implements NimbiModule {
     // (2026-11-20, the owner: what she brought up was ordinary and used no long-term memory)
     talk.addProactiveContext(async (kind) => {
       const mid = memory.midTerm();
-      const recent = talk.lines
-        .slice(-4)
-        .map((l) => strip(l.text))
-        .join('\n')
-        .trim();
+      const greeting = kind === 'greet' || kind === 'arrive';
+      // a greeting has no lines to search by (the call's are cleared): search by who they are in her eyes (2026-11-25)
+      const profile = greeting ? (store.relationship(memory.settings.ownerId)?.profile ?? '') : '';
+      const recent = greeting
+        ? profile
+        : talk.lines
+            .slice(-4)
+            .map((l) => strip(l.text))
+            .join('\n')
+            .trim();
       let block = '';
+      let secrets: string[] | undefined;
       if (memory.settings.recall && recent) {
         const t0 = performance.now();
         const r = await searchLong(recent, mid, usedSelf);
         for (const k of r.selfKeys) usedSelf.add(k);
         block = r.memory;
-        log(`  recalled before speaking first, by the last lines: long-term ${r.found} (${Math.round(performance.now() - t0)} ms)`);
+        secrets = r.secrets;
+        log(`  recalled before speaking first, by ${greeting ? 'who they are' : 'the last lines'}: long-term ${r.found} (${Math.round(performance.now() - t0)} ms)`);
       }
       // greeting: with the owner; otherwise with whoever spoke last
-      const greeting = kind === 'greet' || kind === 'arrive';
       const lastSaid = greeting ? '' : (talk.lines.filter((l) => l.role === 'user').at(-1)?.text ?? '');
       // greeting: when they last talked (2026-11-25: "at last!" every time, a few minutes after the last call)
       let note: string | undefined;
@@ -160,7 +166,9 @@ export class RecallModule implements NimbiModule {
         const ago = last === null ? '' : describeAgo(now - last, lang);
         note = (last === null ? d.firstTalk : ago && d.lastTalk ? fill(d.lastTalk, { ago }) : '') || undefined;
       }
-      return { earlier: earlierBlock(w, mid) || undefined, memory: block || undefined, memoryAt: 'system', diary: memory.diaryFor('') || undefined, relation: memory.closenessFor(lastSaid), note };
+      // a greeting always comes with topic candidates (things going on, recent events, with others too), to bring one up
+      const topics = greeting ? memory.topics() || undefined : undefined;
+      return { earlier: earlierBlock(w, mid) || undefined, memory: block || undefined, memoryAt: 'system', diary: memory.diaryFor('') || undefined, relation: memory.closenessFor(lastSaid), note, topics, secrets };
     });
   }
 

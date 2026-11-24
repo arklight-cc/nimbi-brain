@@ -101,6 +101,8 @@ export const personaSchema = z
         judgeIgnored: z.string(),
         /** Noted when the owner's answers have been thin. */
         weakNote: z.string(),
+        /** Speaking first right after a greeting: bring up something about them (with topic candidates). */
+        afterGreetNote: z.string().default(''),
         /** {style}: the chosen style's text. */
         styleNote: z.string(),
         styles: z

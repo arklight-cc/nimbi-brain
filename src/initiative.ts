@@ -135,6 +135,8 @@ export class InitiativeModule implements NimbiModule {
       lastText: false,
       /** The owner said goodbye: not until they speak again. */
       farewell: false,
+      /** She just greeted (or said a word on being called in): the next time she speaks first, soon, with a topic. */
+      greeted: false,
       typingAt: 0,
     };
     const w = text.chance;
@@ -217,9 +219,17 @@ export class InitiativeModule implements NimbiModule {
     const topics = () => (ctx.services.has('memory') ? ctx.services.get('memory').topics() : '') || undefined;
     // what goes with speaking first: how to speak this time, and whether the answers have been thin
     talk.addProactiveContext((kind) => {
-      // a greeting: about half the time with topic candidates, so a word can follow it (called in: none, there is a reason already)
-      if (kind === 'greet') return rnd() < 0.5 ? { topics: topics() } : undefined;
+      // a greeting or a word on being called in: right after it she soon brings something up (2026-11-25, the owner)
+      if (kind === 'greet' || kind === 'arrive') {
+        pro.greeted = true;
+        return undefined;
+      }
       if (kind !== 'silence') return undefined;
+      if (pro.greeted) {
+        pro.greeted = false;
+        log('  speaking first right after the greeting: with a topic about them');
+        return { note: text.afterGreetNote, topics: topics() };
+      }
       const style = proactiveStyle(text, weakNow(), rnd);
       log(`  how she speaks first: ${style.text}`);
       return { note: `${weakNow() ? text.weakNote : ''}${style.note}`, topics: style.useTopics ? topics() : undefined };
@@ -229,7 +239,8 @@ export class InitiativeModule implements NimbiModule {
 
     ctx.bus.on('brain.said', (e) => {
       if (e.via !== 'voice') return; // text has its own follow-up
-      pro.wait = e.wait;
+      // right after a greeting: soon (they may answer first; then it is a normal reply)
+      pro.wait = pro.greeted && e.proactive ? 'short' : e.wait;
       schedule();
     });
     ctx.bus.on('brain.heard', (e) => {

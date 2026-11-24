@@ -171,6 +171,19 @@ describe('speaking first', () => {
     await s.k.stop();
   });
 
+  it('right after a greeting she speaks first soon, with a topic about them', async () => {
+    const s = setup();
+    await s.k.start();
+    expect(await s.proactive[0]!('greet')).toBeUndefined();
+    s.k.bus.emit('brain.said', { said: 'やっほー', proactive: true, wait: 'long', via: 'voice' }); // her greeting
+    await vi.advanceTimersByTimeAsync(5100); // short (5 s), not the long the header chose
+    expect(s.state.spoke).toEqual(['silence']);
+    expect((await s.proactive[0]!('silence'))?.note).toBe('あいさつのあと。');
+    // only once: the next time is as usual
+    expect((await s.proactive[0]!('silence'))?.note).not.toBe('あいさつのあと。');
+    await s.k.stop();
+  });
+
   it('tells the reply when answers have been thin, likelier the more in a row, and picks how to speak first', async () => {
     // the dice say 0.8: 1 - e^(-n / 1.5) is 49% for one, 74% for two, 86% for three
     const s = setup({}, { random: 0.8 });
