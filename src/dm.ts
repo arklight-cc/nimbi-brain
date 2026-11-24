@@ -13,7 +13,7 @@ import type { ReplyContext } from './dialogue/dialogue.ts';
 import { topicNotebook } from './memory/recall.ts';
 import type { Persona } from './persona.ts';
 import { fill } from './text.ts';
-import { pause, replyText, typingMs } from './textTalk.ts';
+import { pause, replyText, splitPieces, typingMs } from './textTalk.ts';
 
 const perStage = z.tuple([z.number().nonnegative(), z.number().nonnegative(), z.number().nonnegative(), z.number().nonnegative()]);
 
@@ -173,7 +173,7 @@ export class DmModule implements NimbiModule {
 
   async start(ctx: ModuleContext): Promise<void> {
     const cfg = parseSection(dmConfigSchema, ctx.config, 'dm');
-    const { persona } = ctx.services.get('persona');
+    const { persona, lang } = ctx.services.get('persona');
     const t = persona.dm;
     if (!t) throw new Error('the persona has no [dm], which speaking first by DM needs');
     const talk = ctx.services.get('talk');
@@ -200,19 +200,21 @@ export class DmModule implements NimbiModule {
       const topics = memory.store && memory.words ? topicNotebook(memory.words, memory.store, { now: now(), limit: 2, random: rnd }).text : '';
       return { memoryAt: 'system', diary: memory.diaryFor('') || undefined, relation: memory.closenessFor(''), note: reasonNote(t, reason, rnd), topics: topics || undefined };
     };
-    /** "typing..." for as long as the text takes to type, then send. */
+    /** In pieces, as people write: "typing..." for as long as each takes to type, then send it. */
     const sendDm = async (s: string) => {
       const place = { kind: 'dm' } as const;
       if (!text) return;
-      void text.typing(place).catch(() => {});
-      const iv = setInterval(() => void text.typing(place).catch(() => {}), 8000);
-      iv.unref?.();
-      try {
-        await pause(typingMs(s, rnd));
-      } finally {
-        clearInterval(iv);
+      for (const piece of splitPieces(s, lang.sentences.stops, persona.text?.pieceChance ?? 1, rnd)) {
+        void text.typing(place).catch(() => {});
+        const iv = setInterval(() => void text.typing(place).catch(() => {}), 8000);
+        iv.unref?.();
+        try {
+          await pause(typingMs(piece, rnd));
+        } finally {
+          clearInterval(iv);
+        }
+        await text.send(place, piece.slice(0, text.maxLength));
       }
-      await text.send(place, s.slice(0, text.maxLength));
     };
 
     let checking = false;

@@ -46,6 +46,25 @@ export function typingMs(text: string, rnd: () => number = Math.random): number 
   return Math.round(Math.min(15_000, 400 + rnd() * 800 + (chars / perSec) * 1000));
 }
 
+/**
+ * A text reply cut into messages, as people send them: after each sentence a new message with the given
+ * chance (stops: the language's full stops; line breaks always cut).
+ */
+export function splitPieces(text: string, stops: string, chance: number, rnd: () => number = Math.random): string[] {
+  const esc = stops.replace(/[\]\\^-]/g, '\\$&');
+  const after = new RegExp(`(?<=[${esc}])(?![${esc}])`, 'u');
+  const out: string[] = [];
+  for (const line of text.split(/\n+/)) {
+    let fresh = true;
+    for (const s of line.split(after).map((x) => x.trim()).filter(Boolean)) {
+      if (!fresh && rnd() >= chance) out[out.length - 1] += s;
+      else out.push(s);
+      fresh = false;
+    }
+  }
+  return out;
+}
+
 /** Waits; false when the signal stopped it. */
 export function pause(ms: number, signal?: AbortSignal): Promise<boolean> {
   return new Promise((resolve) => {
@@ -151,6 +170,21 @@ export class TextTalkModule implements NimbiModule {
       }
     };
     const send = async (p: TextPlace, s: string) => text.send(p, s).catch((e: unknown) => log(`cannot send to ${label(p)}: ${e instanceof Error ? e.message : String(e)}`));
+    /** A reply cut into messages (2026-11-25, the owner: not one big block). */
+    const piecesOf = (s: string) => (s ? splitPieces(s, lang.sentences.stops, t.pieceChance, rnd) : []);
+    /**
+     * Sends the first piece, then types and sends the rest. Once the first is out she finishes, as people do
+     * (a new message from the owner meanwhile is answered on its own).
+     */
+    const sendPieces = async (at: Place, pieces: string[]) => {
+      if (at.local) return;
+      const keepOn = new AbortController().signal;
+      for (const [i, p] of pieces.entries()) {
+        if (i > 0) await typeFor(at.place, p, keepOn);
+        await send(at.place, p);
+      }
+    };
+    const shown = (pieces: string[]) => (pieces.length > 1 ? ` (in ${pieces.length} messages)` : '');
 
     // ---- one more message when the owner stops answering ----
     /** The owner's last five answer times (ms), and when she last sent. */
@@ -223,12 +257,13 @@ export class TextTalkModule implements NimbiModule {
         // even when she decides not to, nothing more until they write (at most two in a row)
         follow.spokeUp = true;
         if (!r.text.trim()) return void log(`  was going to send one more in ${label(at.place)}, but did not`);
-        if (!(at.local ? !ac.signal.aborted : await typeFor(at.place, r.text, ac.signal))) return;
+        const pieces = piecesOf(r.text);
+        if (!(at.local ? !ac.signal.aborted : await typeFor(at.place, pieces[0]!, ac.signal))) return;
         follow.ac = null;
         dialogue.record({ user: '', assistant: r.text, cut: false, header: r.header }, { assistant: keep(r.text, r.header) });
         ctx.bus.emit('brain.said', { said: r.text, proactive: true, move: r.header?.move, mood: r.header?.mood, wait: r.header?.wait, act: r.header?.act, via: 'text' });
-        log(`her (${label(at.place)}, one more after ${Math.round(follow.sec)} s without an answer${r.header?.found ? `, ${r.header.move}, ${r.header.mood}` : ''}) "${r.text}"`);
-        if (!at.local) await send(at.place, r.text);
+        log(`her (${label(at.place)}, one more after ${Math.round(follow.sec)} s without an answer${r.header?.found ? `, ${r.header.move}, ${r.header.mood}` : ''}) "${pieces.join(' / ')}"${shown(pieces)}`);
+        await sendPieces(at, pieces);
         pace.lastSentAt = Date.now();
       } catch (e) {
         if (!ac.signal.aborted) log(`could not make one more message in ${label(at.place)}: ${e instanceof Error ? e.message : String(e)}`);
@@ -267,16 +302,17 @@ export class TextTalkModule implements NimbiModule {
           log(`  reacting in ${where}: ${r.header.emoji}`);
           if (!at.local) await text.react(at.messageId, at.place, r.header.emoji).catch((e: unknown) => log(`  cannot react: ${e instanceof Error ? e.message : String(e)}`));
         }
-        // "typing..." while typing (a new message meanwhile makes it again, together)
-        if (r.text && !(at.local ? !ac.signal.aborted : await typeFor(at.place, r.text, ac.signal))) return;
+        // "typing..." while typing the first message (a new message meanwhile makes it again, together)
+        const pieces = piecesOf(r.text);
+        if (pieces.length && !(at.local ? !ac.signal.aborted : await typeFor(at.place, pieces[0]!, ac.signal))) return;
         state.pending = '';
         state.ac = null;
         const userId = memory()?.takeUserId();
         dialogue.record({ user, assistant: r.text, cut: false, header: r.header }, { user: userId, assistant: r.text ? keep(r.text, r.header) : undefined });
         ctx.bus.emit('brain.said', { said: r.text, proactive: false, move: r.header?.move, mood: r.header?.mood, wait: r.header?.wait, act: r.header?.act, via: 'text' });
-        log(r.text ? `her (${where}${r.header?.found ? `, ${r.header.move}, ${r.header.mood}` : ''}) "${r.text}"` : `her (${where}) (wrote no reply)`);
-        if (r.text) {
-          if (!at.local) await send(at.place, r.text);
+        log(r.text ? `her (${where}${r.header?.found ? `, ${r.header.move}, ${r.header.mood}` : ''}) "${pieces.join(' / ')}"${shown(pieces)}` : `her (${where}) (wrote no reply)`);
+        if (pieces.length) {
+          await sendPieces(at, pieces);
           pace.lastSentAt = Date.now();
         }
         if (r.header?.act === 'join') {

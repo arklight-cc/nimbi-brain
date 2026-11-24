@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Kernel, type LlmRequest, type NimbiModule, type TextPlace } from '@arklight/nimbi-kernel';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { Dialogue, loadLang, loadPersona, MemoryModule, PersonaModule, readMs, TextTalkModule, typicalDelay, typingMs } from '../src/index.ts';
+import { Dialogue, loadLang, loadPersona, MemoryModule, PersonaModule, readMs, splitPieces, TextTalkModule, typicalDelay, typingMs } from '../src/index.ts';
 
 const fixtures = join('test', 'fixtures');
 const persona = loadPersona(join(fixtures, 'persona-ja'));
@@ -85,6 +85,21 @@ describe('talking in text', () => {
     expect(t.s.sent).toEqual(['DM: またゲーム？']);
     expect(t.seen[0]!.messages.at(-1)!.text).toContain('DM で話している。絵文字を付けられる。');
     expect(t.dialogue.lines.map((l) => l.text)).toEqual(['ゲームしてた', 'またゲーム？']);
+    await t.k.stop();
+  });
+
+  it('a longer reply goes out in pieces, each typed; the record keeps it whole', async () => {
+    // the dice say 0.5 and the chance is 0.7: a new message after every sentence
+    const t = setup({ ゲーム: '⟦tease smug⟧\nまたゲーム？ほんと好きだね。\nたまには外に出なよ。' }, { config: { follow: false } });
+    await t.k.start();
+    t.msg('ゲームしてた');
+    await vi.advanceTimersByTimeAsync(readMs(() => 0.5) + typingMs('またゲーム？', () => 0.5) + 10);
+    expect(t.s.sent).toEqual(['DM: またゲーム？']);
+    await vi.advanceTimersByTimeAsync(typingMs('ほんと好きだね。', () => 0.5));
+    expect(t.s.sent).toEqual(['DM: またゲーム？', 'DM: ほんと好きだね。']);
+    await vi.advanceTimersByTimeAsync(typingMs('たまには外に出なよ。', () => 0.5));
+    expect(t.s.sent).toEqual(['DM: またゲーム？', 'DM: ほんと好きだね。', 'DM: たまには外に出なよ。']);
+    expect(t.dialogue.lines.map((l) => l.text)).toEqual(['ゲームしてた', 'またゲーム？ほんと好きだね。たまには外に出なよ。']);
     await t.k.stop();
   });
 
@@ -235,5 +250,16 @@ describe('the dm command', () => {
     expect(m.seen[0]!.messages.at(-1)!.text).not.toContain('絵文字を付けられる。');
     expect(m.k.logs.recent().some((r) => r.msg.startsWith('her (DM') && r.msg.endsWith('"やっほー。"'))).toBe(true);
     await m.k.stop();
+  });
+});
+
+describe('pieces', () => {
+  it('cuts after sentences by chance; line breaks always cut; marks stay with their sentence', () => {
+    const stops = lang.sentences.stops;
+    expect(splitPieces('え？ほんとに！？すごいじゃん。', stops, 1)).toEqual(['え？', 'ほんとに！？', 'すごいじゃん。']);
+    expect(splitPieces('え？ほんとに！？すごいじゃん。', stops, 0)).toEqual(['え？ほんとに！？すごいじゃん。']);
+    expect(splitPieces('ふーん\nで、どうしたの', stops, 0)).toEqual(['ふーん', 'で、どうしたの']);
+    const rolls = [0.9, 0.1];
+    expect(splitPieces('あ。い。う。', stops, 0.5, () => rolls.shift()!)).toEqual(['あ。い。', 'う。']);
   });
 });

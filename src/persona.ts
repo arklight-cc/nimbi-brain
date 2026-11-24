@@ -174,6 +174,8 @@ export const personaSchema = z
         /** {sec}, {usual}: followUsual when their usual pace is known. */
         followHint: z.string(),
         followUsual: z.string(),
+        /** A reply in text goes out in pieces, as people do: the chance to start a new message after each sentence. */
+        pieceChance: z.number().min(0).max(1).default(0.7),
       })
       .strict()
       .optional(),
