@@ -102,7 +102,8 @@ describe('backup points in the memory module', () => {
     store.putVectors('bge-m3@q8', [{ eventId: id, vec: v }]);
     store.putDiary('2026-11-24', '歯医者の日。', 2, 10, now);
     const file = join(first, 'out', 'memory.json');
-    expect(await k.commands.exec(`memory export ${file}`, owner, io)).toBe(0);
+    // a Windows path is quoted: the backslash escapes outside quotes, as in a Linux shell
+    expect(await k.commands.exec(`memory export '${file}'`, owner, io)).toBe(0);
     expect(out.at(-1)).toMatch(/^exported 1 conversations, 2 lines, 1 events, 0 merged memories, 1 diary days to .*memory\.json \(.* MB; it holds the conversations as they were: keep it private\)$/);
     const before = { log: mem.log!.dump(), memory: store.dump() };
     await k.stop();
@@ -111,9 +112,9 @@ describe('backup points in the memory module', () => {
     const second = mkdtempSync(join(tmpdir(), 'memory-import-'));
     k = kernel(second);
     await k.start();
-    expect(await k.commands.exec(`memory import ${file}`, owner, io)).toBe(0);
+    expect(await k.commands.exec(`memory import '${file}'`, owner, io)).toBe(0);
     expect(out.at(-1)).toMatch(/^imports 1 conversations, 2 lines, 1 events, 0 merged memories, 1 diary days at the next start: type restart/);
-    expect(await k.commands.exec(`memory import ${join(second, 'nothing.json')}`, owner, io)).toBe(1);
+    expect(await k.commands.exec(`memory import '${join(second, 'nothing.json')}'`, owner, io)).toBe(1);
     await k.stop();
     k = kernel(second);
     await k.start();
