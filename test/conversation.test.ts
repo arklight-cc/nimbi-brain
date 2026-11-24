@@ -63,9 +63,11 @@ describe('the conversation', () => {
   });
 
   it('a secret about to slip out: cut before it, she catches herself, and says no more', async () => {
-    const ev = await drain(dialogue(fakeLlm('⟦react neutral⟧\nそういえばね。たなかが転職するんだって。びっくりだよね。')).reply('なんかあった？', { context: { secrets: ['転職'] } }));
+    const slipped: string[] = [];
+    const ev = await drain(dialogue(fakeLlm('⟦react neutral⟧\nそういえばね。たなかが転職するんだって。びっくりだよね。')).reply('なんかあった？', { context: { secrets: ['引っ越し', '転職'], onSlip: (w) => slipped.push(w) } }));
     const said = ev.filter((e) => e.type === 'sentence').map((e) => (e as { text: string }).text);
     expect(said).toEqual(['そういえばね。', 'たなかが……あ、内緒だった。']);
+    expect(slipped).toEqual(['転職']); // so the person whose secret it was can be told
     expect(secretAt('ねえ転職と引っ越し', ['引っ越し', '転職'])).toBe(2);
     expect(secretAt('なにもない', ['転職'])).toBe(-1);
   });
