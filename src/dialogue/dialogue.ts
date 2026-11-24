@@ -93,6 +93,17 @@ export function describeNow(now: Date, lang: Lang): string {
   });
 }
 
+/** How long ago, in the language's words (empty when the pack has none). */
+export function describeAgo(ms: number, lang: Lang): string {
+  const d = lang.date;
+  const min = Math.floor(ms / 60_000);
+  if (min < 5) return d.justNow ?? '';
+  if (min < 60) return d.minutesAgo ? fill(d.minutesAgo, { n: min }) : '';
+  const h = Math.floor(min / 60);
+  if (h < 48) return d.hoursAgo ? fill(d.hoursAgo, { n: h }) : '';
+  return d.daysAgo ? fill(d.daysAgo, { n: Math.floor(h / 24) }) : '';
+}
+
 /**
  * The conversation. Takes what was heard and streams the reply sentence by sentence. Only the caller
  * (playback) knows what was actually said, so the record comes back through record().

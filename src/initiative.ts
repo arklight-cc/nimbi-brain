@@ -249,7 +249,18 @@ export class InitiativeModule implements NimbiModule {
       if (!talk.busy) schedule();
     });
     ctx.bus.on('hear.start', () => cancel());
-    ctx.bus.on('voice.left', () => cancel());
+    // a goodbye is over with the call: in the next one she may speak first again (2026-11-25: silent after /join)
+    const callOver = () => {
+      cancel();
+      pro.farewell = false;
+      pro.spokeUp = false;
+      pro.ignored = 0;
+      pro.weak = 0;
+    };
+    ctx.bus.on('voice.left', callOver);
+    ctx.bus.on('voice.joined', () => {
+      pro.farewell = false;
+    });
     ctx.bus.on('text.typing', () => {
       pro.typingAt = Date.now();
     });

@@ -101,6 +101,21 @@ describe('speaking first', () => {
     await s.k.stop();
   });
 
+  it('a goodbye keeps her quiet until they speak, or until the next call', async () => {
+    const s = setup();
+    await s.k.start();
+    s.heard('turn', 'じゃあおやすみ');
+    s.said('short');
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(s.state.spoke).toEqual([]);
+    s.k.bus.emit('voice.left', { channelId: 'c1', reason: 'asked' });
+    s.k.bus.emit('voice.joined', { channelId: 'c1', rejoin: false });
+    s.said('short'); // her word on being called in
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(s.state.spoke).toEqual(['silence']);
+    await s.k.stop();
+  });
+
   it('a low score means not now: it looks again when the silence has doubled', async () => {
     const s = setup({}, { score: '20', random: 0.5 });
     await s.k.start();

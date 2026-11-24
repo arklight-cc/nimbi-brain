@@ -59,6 +59,11 @@ export const langSchema = z.object({
       monthDay: z.string().optional(),
       yearMonthDay: z.string().optional(),
       monthDayWeekday: z.string().optional(),
+      /** How long ago: under five minutes; {n} minutes, hours, days. */
+      justNow: z.string().optional(),
+      minutesAgo: z.string().optional(),
+      hoursAgo: z.string().optional(),
+      daysAgo: z.string().optional(),
     })
     .strict(),
   /** The marks around a speaker's name at the start of a line, for people other than the owner: "[Name]hello". */

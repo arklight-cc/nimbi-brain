@@ -4,7 +4,8 @@
  * Given to the talk through its context sources.
  */
 import type { EmbedService, ModuleContext, NimbiModule } from '@arklight/nimbi-kernel';
-import { speakers } from '../dialogue/dialogue.ts';
+import { describeAgo, speakers } from '../dialogue/dialogue.ts';
+import { fill } from '../text.ts';
 import { DEFAULT_RECALL, earlierBlock, memoryBlock, memoryItems, newerInCall, searchMemories } from './recall.ts';
 import { pickSelf, selfBlock, selfItems, selfText } from './self.ts';
 import type { EventRow } from './store.ts';
@@ -26,7 +27,8 @@ export class RecallModule implements NimbiModule {
   async start(ctx: ModuleContext): Promise<void> {
     const memory = ctx.services.get('memory');
     const talk = ctx.services.get('talk');
-    const { lang, settings } = ctx.services.get('persona');
+    const { lang, settings, persona } = ctx.services.get('persona');
+    const d = persona.dialogue;
     const embed: EmbedService | null = ctx.services.has('embed') ? ctx.services.get('embed') : null;
     const w = memory.words;
     const store = memory.store;
@@ -131,8 +133,17 @@ export class RecallModule implements NimbiModule {
         log(`  recalled before speaking first, by the last lines: long-term ${r.found} (${Math.round(performance.now() - t0)} ms)`);
       }
       // greeting: with the owner; otherwise with whoever spoke last
-      const lastSaid = kind === 'greet' || kind === 'arrive' ? '' : (talk.lines.filter((l) => l.role === 'user').at(-1)?.text ?? '');
-      return { earlier: earlierBlock(w, mid) || undefined, memory: block || undefined, memoryAt: 'system', diary: memory.diaryFor('') || undefined, relation: memory.closenessFor(lastSaid) };
+      const greeting = kind === 'greet' || kind === 'arrive';
+      const lastSaid = greeting ? '' : (talk.lines.filter((l) => l.role === 'user').at(-1)?.text ?? '');
+      // greeting: when they last talked (2026-11-25: "at last!" every time, a few minutes after the last call)
+      let note: string | undefined;
+      if (greeting) {
+        const now = Date.now();
+        const last = memory.log?.lastSpokeBefore(memory.settings.ownerId, now, true) ?? null;
+        const ago = last === null ? '' : describeAgo(now - last, lang);
+        note = (last === null ? d.firstTalk : ago && d.lastTalk ? fill(d.lastTalk, { ago }) : '') || undefined;
+      }
+      return { earlier: earlierBlock(w, mid) || undefined, memory: block || undefined, memoryAt: 'system', diary: memory.diaryFor('') || undefined, relation: memory.closenessFor(lastSaid), note };
     });
   }
 

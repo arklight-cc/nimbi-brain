@@ -149,6 +149,11 @@ describe('recalling', () => {
     const p = await m.proactive[0]!('silence');
     expect(p?.earlier).toBe(c?.earlier);
     expect(p?.memory).toContain('思い出した記録');
+    expect(p?.note).toBeUndefined();
+    // greeting or called in: when they last talked
+    expect((await m.proactive[0]!('arrive'))?.note).toBe('前に話したのはついさっき。');
+    await vi.advanceTimersByTimeAsync(3 * 3_600_000);
+    expect((await m.proactive[0]!('greet'))?.note).toBe('前に話したのは3時間前。');
     await m.k.stop();
   });
 

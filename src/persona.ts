@@ -360,6 +360,10 @@ export const personaSchema = z
         turnGreet: z.string(),
         turnArrive: z.string(),
         turnDm: z.string(),
+        /** With a greeting or a word on being called in: when they last talked ({ago}). Empty: not said. */
+        lastTalk: z.string().default(''),
+        /** The same when they have never talked. */
+        firstTalk: z.string().default(''),
         ownerUnknown: z.string(),
         whoRule: z.string(),
         whoOther: z.string(),

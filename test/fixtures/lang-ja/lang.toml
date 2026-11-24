@@ -25,6 +25,10 @@ phrase = "、。！？!?…"
 [date]
 weekdays = ["日", "月", "火", "水", "木", "金", "土"]
 format = "{month}月{day}日（{weekday}）{hour}時{minute}分"
+justNow = "ついさっき"
+minutesAgo = "{n}分前"
+hoursAgo = "{n}時間前"
+daysAgo = "{n}日前"
 day = "{year}年{month}月{day}日（{weekday}）"
 monthDay = "{month}月{day}日"
 yearMonthDay = "{year}年{month}月{day}日"
