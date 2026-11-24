@@ -68,6 +68,8 @@ export const langSchema = z.object({
     .object({
       /** A goodbye (case ignored). */
       farewell: regex,
+      /** Insisting on a goodbye ("really", "I'm going now"; case ignored): she holds them back less. */
+      insist: regex.optional(),
       /** Greetings, backchannels, apologies (case ignored): what is left without them is the content. */
       smallTalk: regex,
       /** Marks not counted as content (a character class). */

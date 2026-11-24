@@ -2,8 +2,8 @@
  * Speaking first by DM (2026-11-20, the owner's idea). Never on a fixed schedule (machine-like, annoying): only
  * with a reason, within limits. Reasons: they have not talked for a while (days per closeness stage), or a story
  * still going on.
- * No chasing: without an answer the next wait doubles, and after stopAfterIgnored unanswered in a row she sends
- * nothing until they write. Whether to send is decided by code alone (no model); only when sending does the
+ * No chasing: without an answer the next wait doubles, and each unanswered one in a row makes sending less
+ * likely (dmChance, persona [dm.chance]). Whether to send is decided by code alone (no model); only when sending does the
  * reply model write the text (and it may still choose not to).
  */
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
@@ -22,7 +22,7 @@ export const dmConfigSchema = z
     enabled: z.boolean().default(true),
     /** How often (minutes) code checks for a reason to send (no model). */
     checkMinutes: z.number().positive().default(60),
-    /** Even with a reason, the chance to send at one check (so the time varies). */
+    /** Even with a reason, the chance to send at one check (so the time varies); dmChance scales it. */
     chance: z.number().min(0).max(1).default(0.35),
     /** Per closeness stage (wary, acquainted, friends, family), how many a day. 0: none (wary is shy and does not write first). */
     maxPerDay: perStage.default([0, 1, 1, 2]),
@@ -34,8 +34,6 @@ export const dmConfigSchema = z
     afterTalkHours: z.number().nonnegative().default(3),
     /** The shortest time (hours) between two; doubled for each unanswered one. */
     gapHours: z.number().nonnegative().default(20),
-    /** After this many unanswered in a row, nothing until they write. */
-    stopAfterIgnored: z.number().int().positive().default(2),
     /** Hours to send nothing [from, to] (0 to 24; from > to goes over midnight). */
     quietHours: z.tuple([z.number().min(0).max(24), z.number().min(0).max(24)]).default([0, 9]),
   })
@@ -121,7 +119,6 @@ export function decideDm(o: {
   if (o.ownerInVoice) return { ok: false, why: 'the owner is in a call' };
   const since = o.now - o.lastUserAt;
   if (since < p.afterTalkHours * HOUR) return { ok: false, why: 'they talked a short while ago' };
-  if (o.state.ignored >= p.stopAfterIgnored) return { ok: false, why: `${o.state.ignored} unanswered in a row, so nothing until they write` };
   if (o.state.sent.filter((t) => t >= o.dayStart).length >= max) return { ok: false, why: 'already sent today' };
   const last = o.state.sent[0];
   if (last !== undefined && o.now - last < p.gapHours * HOUR * 2 ** o.state.ignored) return { ok: false, why: 'sent one a short while ago' };
@@ -132,6 +129,13 @@ export function decideDm(o: {
   if (absent > 0 && days >= absent) return { ok: true, reason: { kind: 'absent', days } };
   if (o.openTopics > 0 && since >= p.openAfterHours * HOUR) return { ok: true, reason: { kind: 'open' } };
   return { ok: false, why: 'no reason to send' };
+}
+
+type DmChance = NonNullable<Persona['dm']>['chance'];
+
+/** The chance to send at a check that has a reason. */
+export function dmChance(base: number, w: DmChance, o: { stage: number; ignored: number; hoursSince: number }): number {
+  return base * (w.stage[o.stage] ?? 0) * Math.exp(-w.ignored * o.ignored) * (1 - Math.exp(-o.hoursSince / w.hoursScale));
 }
 
 /** Records a send (keeping seven days). */
@@ -234,7 +238,10 @@ export class DmModule implements NimbiModule {
               : { kind: 'absent', days: f.lastUserAt ? (at - f.lastUserAt) / DAY : 0 }
             : null;
         if (!reason) return `not sending: ${dec.ok ? '' : dec.why} (stage ${f.stage}, ${f.openTopics} stories going on, ${st.ignored} unanswered)`;
-        if (!tryOnly && rnd() >= cfg.chance) return 'a reason to send, but not this time (so the time varies)';
+        if (!tryOnly) {
+          const p = dmChance(cfg.chance, t.chance, { stage: f.stage, ignored: st.ignored, hoursSince: f.lastUserAt === null ? 0 : (at - f.lastUserAt) / HOUR });
+          if (rnd() >= p) return `a reason to send, but not this time (${Math.round(p * 100)}%; stage ${f.stage}, ${st.ignored} unanswered)`;
+        }
         log(`thinking of a DM (reason: ${reason.kind === 'absent' ? `${Math.floor(reason.days)} days without talking` : 'a story going on'}${tryOnly ? '; only trying, not sending' : ''})`);
         const r = await replyText(dialogue, '', { proactive: 'dm', context: context(reason) });
         const header = r.header?.found ? { move: r.header.move, mood: r.header.mood } : undefined;

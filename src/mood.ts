@@ -4,6 +4,8 @@
  * How much each feeling moves it, and the baseline, are part of the character (persona.mood).
  */
 import type { ModuleContext, NimbiModule } from '@arklight/nimbi-kernel';
+import { contentAfterSmallTalk } from './initiative.ts';
+import { describeLiveliness, Liveliness } from './liveliness.ts';
 import type { Persona } from './persona.ts';
 
 export interface MoodService {
@@ -21,12 +23,18 @@ export function nextMood(now: number, feeling: string, m: Persona['mood']): numb
 
 export class MoodModule implements NimbiModule {
   readonly id = 'brain.mood';
-  readonly provides = ['mood'];
+  readonly provides = ['mood', 'liveliness'];
   readonly needs = ['persona'];
   private value = 0;
+  private readonly now: () => number;
+
+  constructor(opts: { now?: () => number } = {}) {
+    this.now = opts.now ?? Date.now;
+  }
 
   async start(ctx: ModuleContext): Promise<void> {
-    const m = ctx.services.get('persona').persona.mood;
+    const { persona, lang } = ctx.services.get('persona');
+    const m = persona.mood;
     this.value = m.base;
     const change = (value: number, feeling?: string) => {
       const before = this.value;
@@ -40,6 +48,28 @@ export class MoodModule implements NimbiModule {
         return self.value;
       },
       set: (v) => change(Math.min(1, Math.max(0, v))),
+    });
+    // how lively the talk is: what the owner says in a call (text has its own pace)
+    const live = new Liveliness(persona.liveliness, m.base);
+    const now = this.now;
+    ctx.bus.on('brain.heard', (e) => {
+      if (e.via !== 'voice' || (e.kind !== 'turn' && e.kind !== 'backchannel' && e.kind !== 'dropped')) return;
+      const thin = !(e.kind === 'turn' && (!lang.phrases || contentAfterSmallTalk(e.text, lang.phrases) >= 4));
+      live.heard(now(), { laughed: e.laughed, thin });
+    });
+    ctx.bus.on('brain.call-ended', () => live.clear());
+    ctx.services.provide('liveliness', {
+      get value() {
+        return live.parts(now(), self.value).value;
+      },
+      parts: () => live.parts(now(), self.value),
+      silence: () => live.silence(now()),
+    });
+    ctx.commands.register({
+      name: 'lively',
+      summary: 'show how lively the talk is now (0 to 1) and what makes it',
+      permission: 'observe',
+      run: ({ out }) => out(describeLiveliness(live.parts(now(), self.value))),
     });
     ctx.bus.on('brain.mood', ({ value, before, feeling }) => ctx.log.info(`mood ${before} -> ${value}${feeling ? ` (${feeling})` : ''}`));
     // how long she must be talked over before she stops, when the voice conversation runs

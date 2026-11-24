@@ -3,6 +3,7 @@
  * kernel contracts): they change with the brain, and other modules have nothing to do with them.
  */
 import type { Lang } from './lang.ts';
+import type { LivelinessService } from './liveliness.ts';
 import type { MoodService } from './mood.ts';
 import type { Persona } from './persona.ts';
 import type { PersonaSettings } from './personaModule.ts';
@@ -24,5 +25,6 @@ declare module '@arklight/nimbi-kernel' {
   interface NimbiServices {
     persona: PersonaService;
     mood: MoodService;
+    liveliness: LivelinessService;
   }
 }

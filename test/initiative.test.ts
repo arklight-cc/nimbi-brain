@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Kernel, type LlmRequest, type NimbiModule } from '@arklight/nimbi-kernel';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { contentAfterSmallTalk, InitiativeModule, isFarewell, loadLang, loadPersona, PersonaModule, proactiveStyle, type ContextSource, type ProactiveSource } from '../src/index.ts';
+import { contentAfterSmallTalk, InitiativeModule, isFarewell, loadLang, loadPersona, PersonaModule, proactiveStyle, speakChance, weakChance, type ContextSource, type ProactiveSource } from '../src/index.ts';
 
 const fixtures = join('test', 'fixtures');
 const persona = loadPersona(join(fixtures, 'persona-ja'));
@@ -55,6 +55,8 @@ function setup(config: Record<string, unknown> = {}, o: { score?: string; random
     provider('hearing', { get speaking() { return state.speaking; } }),
     provider('speech', { get playing() { return state.playing; } }),
     provider('voice', { get channelId() { return state.channel; }, ownerChannel: () => state.owner }),
+    // 0.6: the wait factor (waitBase 1.6 - 0.6) is 1, so the header's waits are the waits
+    provider('liveliness', { value: 0.6, parts: () => ({}), silence: () => {} }),
   );
   const said = (wait?: string) => k.bus.emit('brain.said', { said: 'x', proactive: false, wait, via: 'voice' });
   const heard = (kind: 'turn' | 'backchannel' | 'dropped', text = '', via: 'voice' | 'text' = 'voice', laughed = false) =>
@@ -104,7 +106,8 @@ describe('speaking first', () => {
     await s.k.start();
     s.said('normal'); // 10 s
     await vi.advanceTimersByTimeAsync(10_000);
-    expect(s.logs().at(-1)).toBe('  not speaking first yet (quiet 10 s; the moment 20/100 -> 20%; looking again at 20 s)');
+    // -0.5 + 2·0.6 - 1·1 (nothing came after her line) + 4·(0.2 - 0.5) = -1.5
+    expect(s.logs().at(-1)).toBe('  not speaking first yet (quiet 10 s; the moment 20/100, lively 0.60, closeness 0, thin 1, unanswered 0 -> 18%; looking again at 20 s)');
     await vi.advanceTimersByTimeAsync(10_000);
     expect(s.seen).toHaveLength(2);
     expect(s.seen[1]!.messages[0]!.text).toContain('（20秒黙っている。）');
@@ -153,8 +156,9 @@ describe('speaking first', () => {
     await s.k.stop();
   });
 
-  it('tells the reply when answers have been thin, and picks how to speak first', async () => {
-    const s = setup({ weakAfter: 3 });
+  it('tells the reply when answers have been thin, likelier the more in a row, and picks how to speak first', async () => {
+    // the dice say 0.8: 1 - e^(-n / 1.5) is 49% for one, 74% for two, 86% for three
+    const s = setup({}, { random: 0.8 });
     await s.k.start();
     const note = async () => (await s.contexts[0]!('x'))?.note;
     s.heard('backchannel', 'うん');
@@ -167,6 +171,21 @@ describe('speaking first', () => {
     s.heard('backchannel', 'はは', 'voice', true); // laughter is an answer
     expect(await note()).toBeUndefined();
     await s.k.stop();
+  });
+});
+
+describe('the chances', () => {
+  const w = persona.initiative!.chance;
+  it('speaking first: lively talk and a good moment raise it; thin answers and no answer lower it', () => {
+    const at = (o: Partial<Parameters<typeof speakChance>[1]>) => Math.round(speakChance(w, { lively: 0.5, stage: 0, weak: 0, ignored: 0, score: 50, ...o }) * 100);
+    expect(at({})).toBe(62); // -0.5 + 2·0.5
+    expect(at({ lively: 0.94, score: 80 })).toBe(93);
+    expect(at({ lively: 0.15, weak: 3, score: 30 })).toBe(2);
+    expect(at({ ignored: 1 })).toBe(45);
+    expect(at({ score: null })).toBe(62); // no judge: its part is left out
+  });
+  it('thin answers: 1 - e^(-n / 1.5)', () => {
+    expect([0, 1, 2, 3].map((n) => Math.round(weakChance(w, n) * 100))).toEqual([0, 49, 74, 86]);
   });
 });
 

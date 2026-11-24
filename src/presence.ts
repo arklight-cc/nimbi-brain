@@ -4,7 +4,9 @@
  *   the call the owner is in and follows them when they move. stay "always": she joins voiceChannelId at start
  *   and stays.
  * - When the owner joins her call she greets them, at once or after a while; if they speak first, she does not.
- * - When they may have said goodbye, the reply is told to write bye if it really is goodbye; then she leaves.
+ * - When they may have said goodbye, dice decide whether she holds them back this time (holdChance: by how
+ *   lively the talk is, closeness, insisting, night; less each time she held them); the reply is told so, and
+ *   writes bye if it really is goodbye and she lets them go; then she leaves.
  * - When they leave the call and do not come back, the call ends (and she leaves, when she was invited).
  * The final call on invitations and goodbyes is the reply's (join and bye in the header); code only adds a note.
  */
@@ -12,6 +14,8 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseSection, z, type ModuleContext, type NimbiModule, type VoiceService } from '@arklight/nimbi-kernel';
 import { isFarewell } from './initiative.ts';
+import { sigmoid } from './liveliness.ts';
+import type { Persona } from './persona.ts';
 
 export const presenceConfigSchema = z
   .object({
@@ -23,8 +27,11 @@ export const presenceConfigSchema = z
     /** Chance of greeting at once (1 to 3 s); otherwise after greetDelaySec. */
     greetNowChance: z.number().min(0).max(1).default(0.4),
     greetDelaySec: z.tuple([z.number().nonnegative(), z.number().nonnegative()]).default([6, 20]),
-    /** After a possible goodbye, how many replies are told "write bye if it is goodbye" (2: "no, really, I'm going" after she held them back). */
-    byeTurns: z.number().int().nonnegative().default(2),
+    /**
+     * After a possible goodbye, how many of the owner's next lines are still taken as maybe goodbye (each goodbye
+     * word starts it again): "no, really, I'm going" after she held them back need not say goodbye again.
+     */
+    byeTurns: z.number().int().nonnegative().default(3),
     /** The owner left the call and did not come back for this long (seconds): the call ends. */
     endCallAfterLeaveSeconds: z.number().nonnegative().default(60),
   })
@@ -50,6 +57,20 @@ declare module '@arklight/nimbi-kernel' {
   }
 }
 
+type HoldWeights = NonNullable<Persona['presence']>['hold'];
+
+/** Whether an hour (0 to 23) is in [from, to) (from > to goes over midnight). */
+export function inHours(hour: number, [from, to]: readonly [number, number]): boolean {
+  return from <= to ? hour >= from && hour < to : hour >= from || hour < to;
+}
+
+/** The chance she holds them back at a goodbye (0 after max times held). */
+export function holdChance(w: HoldWeights, o: { lively: number; stage: number; insist: boolean; hour: number; held: number }): number {
+  if (o.held >= w.max) return 0;
+  const x = w.bias + w.lively * o.lively + w.closeness * o.stage + (o.insist ? w.insist : 0) + (inHours(o.hour, w.nightHours) ? w.night : 0);
+  return sigmoid(x) * w.decay ** o.held;
+}
+
 /** The goodbye count after something the owner said: back to full after a goodbye, else one less. */
 export function nextByeTurns(now: number, isGoodbye: boolean, full: number): number {
   return isGoodbye ? full : Math.max(0, now - 1);
@@ -60,20 +81,23 @@ export class PresenceModule implements NimbiModule {
   readonly configSection = 'presence';
   readonly provides = ['presence'];
   readonly needs = ['persona', 'talk', 'hearing', 'speech'];
-  readonly wants = ['voice'];
+  readonly wants = ['voice', 'memory', 'liveliness'];
   private readonly timers = new Set<ReturnType<typeof setTimeout>>();
   private readonly random: () => number;
 
-  constructor(opts: { random?: () => number } = {}) {
+  private readonly now: () => number;
+
+  constructor(opts: { random?: () => number; now?: () => number } = {}) {
     this.random = opts.random ?? Math.random;
+    this.now = opts.now ?? Date.now;
   }
 
   async start(ctx: ModuleContext): Promise<void> {
     const cfg = parseSection(presenceConfigSchema, ctx.config, 'presence');
     if (cfg.stay === 'always' && !cfg.voiceChannelId) throw new Error('presence.stay = "always" needs presence.voiceChannelId');
     const { persona, lang } = ctx.services.get('persona');
-    const byeNote = persona.presence?.byeNote;
-    if (!byeNote) throw new Error('the persona has no [presence] byeNote');
+    if (!persona.presence) throw new Error('the persona has no [presence], which leaving calls needs');
+    const { byeNote, holdNote, hold: holdWeights } = persona.presence;
     if (!lang.phrases) throw new Error(`the language pack "${lang.code}" has no [phrases]`);
     const phrases = lang.phrases;
     const talk = ctx.services.get('talk');
@@ -104,8 +128,12 @@ export class PresenceModule implements NimbiModule {
       greet: null as ReturnType<typeof setTimeout> | null,
       bye: null as ReturnType<typeof setTimeout> | null,
       leave: null as ReturnType<typeof setTimeout> | null,
-      /** Replies still told "write bye if it is goodbye". */
+      /** The owner's lines still taken as maybe goodbye. */
       byeTurns: 0,
+      /** Times she held them back in this goodbye. */
+      held: 0,
+      /** What the dice said for the reply to the last maybe-goodbye. */
+      holding: false,
       /** Something was said since start (then a call from before the restart is not ended). */
       heardSinceStart: false,
     };
@@ -170,6 +198,9 @@ export class PresenceModule implements NimbiModule {
     };
     /** Cleans up after leaving (asked here, or removed by someone). */
     const left = (why: string, reason: CallEndReason) => {
+      st.byeTurns = 0;
+      st.held = 0;
+      st.holding = false;
       cancelBye();
       cancelGreeting();
       st.leave = stopTimer(st.leave);
@@ -208,27 +239,46 @@ export class PresenceModule implements NimbiModule {
       }, cfg.endCallAfterLeaveSeconds * 1000);
     };
 
-    // a possible goodbye: the reply is told to write bye if it really is one
-    talk.addContext(() => (joined() !== null && st.byeTurns > 0 ? { note: byeNote } : undefined));
+    // a possible goodbye: the dice say whether she holds them back this time; the reply is told which
+    talk.addContext(() => (joined() !== null && st.byeTurns > 0 ? { note: st.holding ? holdNote : byeNote } : undefined));
+    const stage = () => (ctx.services.has('memory') ? ctx.services.get('memory').stageIndex() : 0);
+    const lively = () => (ctx.services.has('liveliness') ? ctx.services.get('liveliness').value : 0);
     ctx.bus.on('brain.heard', (e) => {
       st.heardSinceStart = true;
       if (e.via === 'text') {
         cancelGreeting();
         cancelBye();
       }
-      if (e.kind === 'turn') st.byeTurns = nextByeTurns(st.byeTurns, isFarewell(e.text, phrases), cfg.byeTurns);
+      if (e.kind !== 'turn') return;
+      st.byeTurns = nextByeTurns(st.byeTurns, isFarewell(e.text, phrases), cfg.byeTurns);
+      if (st.byeTurns === 0) {
+        st.held = 0;
+        st.holding = false;
+        return;
+      }
+      if (joined() === null) return;
+      const o = { lively: lively(), stage: stage(), insist: !!phrases.insist && new RegExp(phrases.insist, 'iu').test(e.text), hour: new Date(this.now()).getHours(), held: st.held };
+      const p = holdChance(holdWeights, o);
+      st.holding = rnd() < p;
+      log(`  maybe goodbye: lively ${o.lively.toFixed(2)}, closeness ${o.stage}${o.insist ? ', insisting' : ''}, held ${o.held} -> hold ${Math.round(p * 100)}%: ${st.holding ? 'holding them back' : 'letting them go'}`);
     });
     ctx.bus.on('brain.said', (e) => {
-      // she said goodbye: leave after a moment (not if they start talking in between)
-      if (e.via === 'voice' && e.act === 'bye' && st.byeTurns > 0 && joined() !== null && !e.proactive) {
-        st.byeTurns = 0;
-        cancelBye();
-        log('  she said goodbye, so she leaves the call');
-        st.bye = later(() => {
-          st.bye = null;
-          leave('she said goodbye', 'goodbye');
-        }, 1500);
+      if (e.via !== 'voice' || e.proactive || st.byeTurns === 0 || joined() === null) return;
+      if (e.act !== 'bye') {
+        if (st.holding) st.held++;
+        st.holding = false;
+        return;
       }
+      // she said goodbye: leave after a moment (not if they start talking in between)
+      st.byeTurns = 0;
+      st.held = 0;
+      st.holding = false;
+      cancelBye();
+      log('  she said goodbye, so she leaves the call');
+      st.bye = later(() => {
+        st.bye = null;
+        leave('she said goodbye', 'goodbye');
+      }, 1500);
     });
     ctx.bus.on('hear.start', () => {
       cancelBye();

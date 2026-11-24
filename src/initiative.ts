@@ -1,17 +1,20 @@
 /**
  * Initiative: speaking first in a call when the owner has been quiet.
  *
- * After each reply, a timer by the wait the reply header chose (short, normal, long; none: do not). When it
- * runs out and nobody is talking, a judge (the persona's speak-judge.md) says how natural speaking first is
- * now, and that becomes the chance. Not now: ask again when the silence has doubled (at most 5 minutes on).
+ * After each reply, a timer by the wait the reply header chose (short, normal, long; none: do not), shorter
+ * when the talk is lively. When it runs out and nobody is talking, a judge (the persona's speak-judge.md) says
+ * how natural speaking first is now; with how lively the talk is, closeness, thin answers and unanswered tries
+ * that becomes the chance (persona [initiative.chance]). Not now: ask again when the silence has doubled (at
+ * most 5 minutes on).
  * - No answer to speaking first: she does not chase (next time after they speak), and the next wait doubles.
  * - At least minGapSec between two times she speaks first.
  * - After a goodbye from the owner, not until they speak again. Not in an empty call, not while they type.
- * - Thin answers (backchannels only, short sounds, silence) weakAfter times in a row: the reply is told so.
+ * - Thin answers (backchannels only, short sounds, silence) in a row: the more, the likelier the reply is told so.
  */
 import { parseSection, z, type LlmProvider, type ModuleContext, type NimbiModule } from '@arklight/nimbi-kernel';
 import type { Lang } from './lang.ts';
 import type { Persona } from './persona.ts';
+import { sigmoid } from './liveliness.ts';
 import { fill } from './text.ts';
 
 export const initiativeConfigSchema = z
@@ -25,13 +28,21 @@ export const initiativeConfigSchema = z
     jitter: z.number().min(0).max(0.9).default(0.25),
     /** Shortest time between two times she speaks first (seconds). */
     minGapSec: z.number().nonnegative().default(30),
-    /** This many thin answers in a row and the reply is told the owner's answers are thin. */
-    weakAfter: z.number().int().positive().default(3),
   })
   .strict();
 export type InitiativeConfig = z.output<typeof initiativeConfigSchema>;
 
 type InitiativeText = NonNullable<Persona['initiative']>;
+type InitiativeChance = InitiativeText['chance'];
+
+/** The chance to speak first now. score: the judge's 0 to 100 (null: not counted). */
+export function speakChance(w: InitiativeChance, o: { lively: number; stage: number; weak: number; ignored: number; score: number | null }): number {
+  const judge = o.score === null ? 0 : w.judge * (o.score / 100 - 0.5);
+  return sigmoid(w.bias + w.lively * o.lively + w.closeness * o.stage + w.weak * o.weak + w.ignored * o.ignored + judge);
+}
+
+/** The chance the reply is told the owner's answers are thin. */
+export const weakChance = (w: InitiativeChance, weak: number) => (weak > 0 ? 1 - Math.exp(-weak / w.weakScale) : 0);
 
 /** How she speaks first this time, chosen by weight (other weights when the owner's answers are thin). */
 export function proactiveStyle(t: InitiativeText, weak: boolean, rnd: () => number = Math.random): { text: string; note: string; useTopics: boolean } {
@@ -81,7 +92,7 @@ export class InitiativeModule implements NimbiModule {
   readonly configSection = 'initiative';
   readonly provides = [];
   readonly needs = ['persona', 'talk', 'hearing', 'speech', 'llm'];
-  readonly wants = ['voice', 'memory'];
+  readonly wants = ['voice', 'memory', 'liveliness'];
   private timer: ReturnType<typeof setTimeout> | null = null;
   private readonly random: () => number;
 
@@ -118,13 +129,21 @@ export class InitiativeModule implements NimbiModule {
       ignored: 0,
       /** Thin answers in a row. */
       weak: 0,
+      /** What the dice said for that many thin answers (rolled once each time the count changes). */
+      weakRolled: { at: 0, on: false },
       /** The last thing the owner said came as text (then she may speak even if they are not in the call). */
       lastText: false,
       /** The owner said goodbye: not until they speak again. */
       farewell: false,
       typingAt: 0,
     };
-    const weakNow = () => pro.weak >= cfg.weakAfter;
+    const w = text.chance;
+    const lively = () => (ctx.services.has('liveliness') ? ctx.services.get('liveliness').value : 0);
+    const stage = () => (ctx.services.has('memory') ? ctx.services.get('memory').stageIndex() : 0);
+    const weakNow = () => {
+      if (pro.weakRolled.at !== pro.weak) pro.weakRolled = { at: pro.weak, on: rnd() < weakChance(w, pro.weak) };
+      return pro.weakRolled.on;
+    };
     const set = (f: () => void, ms: number) => {
       this.timer = setTimeout(f, ms);
       this.timer.unref?.();
@@ -145,7 +164,7 @@ export class InitiativeModule implements NimbiModule {
       cancel();
       if (!cfg.enabled || pro.wait === 'none' || pro.farewell) return;
       const base = { short: cfg.shortSec, normal: cfg.normalSec, long: cfg.longSec }[pro.wait ?? 'normal'] ?? cfg.normalSec;
-      const sec = base * 2 ** Math.min(pro.ignored, 3) * (1 + (rnd() * 2 - 1) * cfg.jitter);
+      const sec = base * Math.max(0.2, w.waitBase - lively()) * 2 ** Math.min(pro.ignored, 3) * (1 + (rnd() * 2 - 1) * cfg.jitter);
       pro.judged = 0;
       set(() => fire(sec), sec * 1000);
     };
@@ -158,7 +177,11 @@ export class InitiativeModule implements NimbiModule {
       if (!pro.lastText && !ownerHere()) return; // nobody to talk to
       // the owner is typing (2026-11-21: she spoke up while they typed): look again a little later
       if (Date.now() - pro.typingAt < 10_000) return recheck(waited + 8, waited);
-      if (!pro.judged) pro.weak++; // nothing came after her line (counted once per silence)
+      if (!pro.judged) {
+        // nothing came after her line (counted once per silence)
+        pro.weak++;
+        if (ctx.services.has('liveliness')) ctx.services.get('liveliness').silence();
+      }
       if (pro.spokeUp) {
         // she spoke first and got no answer: no chasing (next time after they speak)
         pro.ignored++;
@@ -176,8 +199,9 @@ export class InitiativeModule implements NimbiModule {
       // while judging: they spoke, a reply started, or she left the call
       if (seq !== pro.seq || someoneTalking() || joined() === null) return;
       pro.judged++;
-      const chance = (score ?? 50) / 100;
-      const why = `the moment ${score ?? 'unknown'}/100 -> ${Math.round(chance * 100)}%`;
+      const o = { lively: lively(), stage: stage(), weak: pro.weak, ignored: pro.ignored, score };
+      const chance = speakChance(w, o);
+      const why = `the moment ${score ?? 'unknown'}/100, lively ${o.lively.toFixed(2)}, closeness ${o.stage}, thin ${o.weak}, unanswered ${o.ignored} -> ${Math.round(chance * 100)}%`;
       if (rnd() >= chance) {
         const next = Math.min(waited * 2, waited + 300);
         log(`  not speaking first yet (quiet ${Math.round(waited)} s; ${why}; looking again at ${Math.round(next)} s)`);

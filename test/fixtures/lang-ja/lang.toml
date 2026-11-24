@@ -68,6 +68,7 @@ trailingOff = ["…", "‥", "..."]
 
 [phrases]
 farewell = 'おやすみ|またね|bye'
+insist = '本当に|もう寝る'
 smallTalk = 'こんにちは|うん|そう|まあね'
 smallTalkStrip = '[\s、。！？!?]'
 callRequest = '通話|来て'

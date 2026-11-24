@@ -3,13 +3,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Kernel, type NimbiModule, type Session } from '@arklight/nimbi-kernel';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { nextByeTurns, PersonaModule, PresenceModule, type ContextSource } from '../src/index.ts';
+import { holdChance, loadPersona, nextByeTurns, PersonaModule, PresenceModule, type ContextSource } from '../src/index.ts';
 
 const fixtures = join('test', 'fixtures');
+const persona = loadPersona(join(fixtures, 'persona-ja'));
 const owner: Session = { permissions: new Set(['observe', 'talk', 'control', 'memory']) };
 const provider = (id: string, impl: unknown): NimbiModule => ({ id, provides: [id], needs: [], start: async (ctx) => ctx.services.provide(id as never, impl as never), stop: async () => {} });
 
-function setup(config: Record<string, unknown> = {}, o: { random?: number; dataRoot?: string } = {}) {
+function setup(config: Record<string, unknown> = {}, o: { random?: number | (() => number); dataRoot?: string; lively?: number } = {}) {
   const s = { channel: null as string | null, owner: 'c1' as string | null, busy: false, speaking: false, playing: false, spoke: [] as string[], calls: [] as string[] };
   const contexts: ContextSource[] = [];
   const dataRoot = o.dataRoot ?? mkdtempSync(join(tmpdir(), 'presence-'));
@@ -43,11 +44,12 @@ function setup(config: Record<string, unknown> = {}, o: { random?: number; dataR
   };
   k.add(
     new PersonaModule(),
-    new PresenceModule({ random: () => o.random ?? 0.9 }),
+    new PresenceModule({ random: typeof o.random === 'function' ? o.random : () => (o.random as number | undefined) ?? 0.9, now: () => new Date(2026, 10, 24, 22, 0).getTime() }),
     provider('talk', talk),
     provider('hearing', { get speaking() { return s.speaking; } }),
     provider('speech', { get playing() { return s.playing; }, clear: () => s.calls.push('clear') }),
     provider('voice', voice),
+    ...(o.lively === undefined ? [] : [provider('liveliness', { value: o.lively, parts: () => ({}), silence: () => {} })]),
   );
   const ended: string[] = [];
   k.bus.on('brain.call-ended', ({ reason }) => {
@@ -59,7 +61,7 @@ function setup(config: Record<string, unknown> = {}, o: { random?: number; dataR
     const code = await k.commands.exec(line, owner, { out: (l) => out.push(l), err: (l) => out.push(`ERR ${l}`) });
     return { code, out };
   };
-  return { k, s, contexts, ended, heard, exec, dataRoot };
+  return { k, s, contexts, ended, heard, exec, dataRoot, logs: () => k.logs.recent().map((r) => r.msg) };
 }
 
 describe('presence', () => {
@@ -128,6 +130,41 @@ describe('presence', () => {
     p.heard('ただいま');
     expect(await note()).toBeUndefined(); // not in a call
     await p.k.stop();
+  });
+
+  it('lively talk: the dice hold them back, less each time; insisting lowers it; never past max', async () => {
+    const rolls = [0.5, 0.5, 0.5, 0.5];
+    const p = setup({}, { lively: 0.94, random: () => rolls.shift() ?? 0.5 });
+    await p.k.start();
+    await p.exec('join');
+    const note = async () => (await p.contexts[0]!('x'))?.note;
+    const held = () => p.k.bus.emit('brain.said', { said: 'えー、もう？', proactive: false, via: 'voice' });
+    p.heard('じゃあおやすみ');
+    expect(await note()).toBe('お別れなら引き止める。');
+    expect(p.logs().at(-1)).toBe('  maybe goodbye: lively 0.94, closeness 0, held 0 -> hold 84%: holding them back');
+    held();
+    p.heard('えーでも眠いし'); // no goodbye word, still within the goodbye
+    expect(p.logs().at(-1)).toBe('  maybe goodbye: lively 0.94, closeness 0, held 1 -> hold 42%: letting them go');
+    expect(await note()).toBe('お別れなら bye と書く。');
+    await p.k.stop();
+
+    const q = setup({}, { lively: 0.94, random: 0.5 });
+    await q.k.start();
+    await q.exec('join');
+    q.heard('もう本当に寝るね、おやすみ');
+    expect(q.logs().at(-1)).toBe('  maybe goodbye: lively 0.94, closeness 0, insisting, held 0 -> hold 53%: holding them back');
+    await q.k.stop();
+  });
+
+  it('the hold chance: by liveliness, closeness, insisting and night, halved each time, 0 after max', () => {
+    const w = persona.presence!.hold;
+    const at = (o: Partial<Parameters<typeof holdChance>[1]>) => Math.round(holdChance(w, { lively: 0.94, stage: 2, insist: false, hour: 22, held: 0, ...o }) * 100);
+    expect([0, 1, 2].map((held) => at({ held }))).toEqual([93, 47, 23]);
+    expect(at({ held: 3 })).toBe(0);
+    expect(at({ lively: 0.46 })).toBe(44);
+    expect(at({ lively: 0.15 })).toBe(11);
+    expect(at({ insist: true })).toBe(76);
+    expect(at({ hour: 2 })).toBe(84);
   });
 
   it('the owner leaves and does not come back: she leaves and the call ends', async () => {

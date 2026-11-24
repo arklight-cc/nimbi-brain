@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Kernel, type LlmRequest, type NimbiModule, type Session, type TextPlace } from '@arklight/nimbi-kernel';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { decideDm, Dialogue, dmConfigSchema, DmModule, EMPTY_DM_STATE, loadLang, loadPersona, PersonaModule, reasonNote } from '../src/index.ts';
+import { decideDm, dmChance, Dialogue, dmConfigSchema, DmModule, EMPTY_DM_STATE, loadLang, loadPersona, PersonaModule, reasonNote } from '../src/index.ts';
 
 const fixtures = join('test', 'fixtures');
 const persona = loadPersona(join(fixtures, 'persona-ja'));
@@ -77,10 +77,20 @@ describe('speaking first by DM: when (code only)', () => {
     expect(decideDm({ ...base, stage: 1, lastUserAt: at - 13 * H, openTopics: 1, ownerInVoice: true })).toEqual({ ok: false, why: 'the owner is in a call' });
   });
 
-  it('no chasing: the wait doubles per unanswered one, and two unanswered stop it', () => {
+  it('no chasing: the wait doubles per unanswered one', () => {
     const one = { ...EMPTY_DM_STATE, sent: [at - 30 * H], ignored: 1, countedAt: at - 30 * H };
     expect(decideDm({ ...base, stage: 3, lastUserAt: at - 5 * D, state: one })).toEqual({ ok: false, why: 'sent one a short while ago' });
-    expect(decideDm({ ...base, stage: 3, lastUserAt: at - 5 * D, state: { ...one, ignored: 2 } }).ok).toBe(false);
+    expect(decideDm({ ...base, stage: 3, lastUserAt: at - 5 * D, state: { ...one, sent: [at - 50 * H] } }).ok).toBe(true);
+  });
+
+  it('the chance: lower per unanswered one, higher the longer since they talked, scaled by closeness', () => {
+    const w = persona.dm!.chance;
+    const at2 = (o: { stage?: number; ignored?: number; hoursSince?: number }) => Math.round(dmChance(0.35, w, { stage: 2, ignored: 0, hoursSince: 120, ...o }) * 100);
+    expect(at2({})).toBe(35);
+    expect([1, 2, 3].map((ignored) => at2({ ignored }))).toEqual([17, 9, 4]);
+    expect(at2({ hoursSince: 12 })).toBe(22); // 1 - e^-1
+    expect(at2({ stage: 1 })).toBe(28);
+    expect(at2({ stage: 0 })).toBe(0);
   });
 
   it('the reason and a way to begin go to the reply model', () => {
@@ -159,7 +169,7 @@ describe('speaking first by DM: the module', () => {
     const m = setup({ lastAgo: 5 * D, random: 0.9 });
     await m.k.start();
     await m.run('dmcheck');
-    expect(m.out).toEqual(['a reason to send, but not this time (so the time varies)']);
+    expect(m.out).toEqual(['a reason to send, but not this time (35%; stage 2, 0 unanswered)']);
     await m.k.stop();
     const off = setup({ lastAgo: 5 * D, config: { enabled: false } });
     await off.k.start();

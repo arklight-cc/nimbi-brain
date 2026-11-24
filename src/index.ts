@@ -17,6 +17,7 @@ export * from './dialogue/sentences.ts';
 export * from './dm.ts';
 export * from './events.ts';
 export * from './initiative.ts';
+export * from './liveliness.ts';
 export * from './lang.ts';
 export * from './mood.ts';
 export * from './persona.ts';

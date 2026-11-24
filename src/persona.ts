@@ -8,6 +8,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { parseSection, z } from '@arklight/nimbi-kernel';
 import { parse } from 'smol-toml';
+import { livelinessSchema } from './liveliness.ts';
 
 const word = z.string().regex(/^[a-z][a-z0-9_-]*$/, 'lowercase letters, digits, _ and -');
 
@@ -52,6 +53,8 @@ export const personaSchema = z
         shift: z.record(z.number()).default({}),
       })
       .strict(),
+    /** How lively the talk is (liveliness.ts): the weights. */
+    liveliness: livelinessSchema.default({}),
     /**
      * How each move is delivered (relative: speed 1, pitch 0, intonation 1 are normal). prePauseMs: silence
      * before it. Moves not listed are read plainly.
@@ -103,14 +106,54 @@ export const personaSchema = z
         styles: z
           .array(z.object({ text: z.string(), weight: z.number().nonnegative(), weakWeight: z.number().nonnegative(), topics: z.boolean().default(false) }).strict())
           .min(1),
+        /**
+         * Chances (initiative.ts). Speaking first when the wait is over:
+         *   P = 1 / (1 + e^-(bias + lively·L + closeness·stage + weak·thin answers in a row + ignored·unanswered in a row + judge·(score/100 - 0.5)))
+         * (score: the judge's 0 to 100). The wait: header wait × (waitBase - L) × 2^unanswered × jitter.
+         * Telling the reply the answers are thin: P = 1 - e^(-thin answers in a row / weakScale).
+         */
+        chance: z
+          .object({
+            bias: z.number().default(-0.5),
+            lively: z.number().default(2),
+            closeness: z.number().default(0.3),
+            weak: z.number().default(-1),
+            ignored: z.number().default(-0.7),
+            judge: z.number().default(4),
+            waitBase: z.number().positive().default(1.6),
+            weakScale: z.number().positive().default(1.5),
+          })
+          .strict()
+          .default({}),
       })
       .strict()
       .optional(),
     /** Joining and leaving calls. Needed by presence. */
     presence: z
       .object({
-        /** With a reply after a possible goodbye: write bye in the header if it really is one. */
+        /** With a reply after a possible goodbye, when the dice said leave: write bye in the header if it really is one. */
         byeNote: z.string(),
+        /** The same, when the dice said hold them back: do not write bye this time. */
+        holdNote: z.string(),
+        /**
+         * The chance to hold them back at a goodbye (presence.ts holdChance):
+         *   P = 1 / (1 + e^-(bias + lively·L + closeness·stage + insist·[they insisted] + night·[night hours])) × decay^(times held)
+         * and never more than max times in one goodbye.
+         */
+        hold: z
+          .object({
+            bias: z.number().default(-4),
+            lively: z.number().default(6),
+            closeness: z.number().default(0.5),
+            insist: z.number().default(-1.5),
+            night: z.number().default(-1),
+            /** [from, to) hours (local) that count as night; from > to goes over midnight. */
+            nightHours: z.tuple([z.number().min(0).max(24), z.number().min(0).max(24)]).default([1, 5]),
+            decay: z.number().min(0).max(1).default(0.5),
+            max: z.number().int().nonnegative().default(3),
+          })
+          .strict()
+          .default({}),
       })
       .strict()
       .optional(),
@@ -146,6 +189,18 @@ export const personaSchema = z
         note: z.string(),
         absentStyles: z.array(z.string()).min(1),
         openStyles: z.array(z.string()).min(1),
+        /**
+         * The chance to send at a check with a reason (dm.ts dmChance), the config's [dm] chance times:
+         *   stage[closeness] × e^(-ignored·unanswered in a row) × (1 - e^(-hours since they last talked / hoursScale))
+         */
+        chance: z
+          .object({
+            stage: z.tuple([z.number().nonnegative(), z.number().nonnegative(), z.number().nonnegative(), z.number().nonnegative()]).default([0, 0.8, 1, 1]),
+            ignored: z.number().nonnegative().default(0.7),
+            hoursScale: z.number().positive().default(12),
+          })
+          .strict()
+          .default({}),
       })
       .strict()
       .optional(),
