@@ -113,6 +113,7 @@ function fakeHearing() {
     },
     levels: { minVolumeDb: -26, quietMinDb: -38 },
     othersSpeaking: [],
+    room: () => ({ talking: 0, speakers: 0, busy: 0, overlap: 0, loudDb: -100 }),
   };
   return { hearing, state };
 }
