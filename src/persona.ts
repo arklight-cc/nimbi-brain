@@ -103,6 +103,8 @@ export const personaSchema = z
         weakNote: z.string(),
         /** Speaking first right after a greeting: bring up something about them (with topic candidates). */
         afterGreetNote: z.string().default(''),
+        /** Her greeting got nothing back at all (no voice): check they can hear her. */
+        checkNote: z.string().default(''),
         /** {style}: the chosen style's text. */
         styleNote: z.string(),
         styles: z
@@ -122,6 +124,8 @@ export const personaSchema = z
             weak: z.number().default(-1),
             ignored: z.number().default(-0.7),
             judge: z.number().default(4),
+            /** Her greeting got nothing back at all: the chance she checks they can hear her is σ(check). */
+            check: z.number().default(2),
             waitBase: z.number().positive().default(1.6),
             weakScale: z.number().positive().default(1.5),
           })

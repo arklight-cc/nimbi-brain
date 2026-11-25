@@ -69,6 +69,7 @@ judgeHint = "（{sec}秒黙っている。{ignored}）"
 judgeIgnored = "無視された。"
 weakNote = "反応が薄い。"
 afterGreetNote = "あいさつのあと。"
+checkNote = "聞こえてるか確かめる。"
 styleNote = "今回は{style}話す。"
 
 [[initiative.styles]]

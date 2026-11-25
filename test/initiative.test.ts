@@ -176,11 +176,26 @@ describe('speaking first', () => {
     await s.k.start();
     expect(await s.proactive[0]!('greet')).toBeUndefined();
     s.k.bus.emit('brain.said', { said: 'やっほー', proactive: true, wait: 'long', via: 'voice' }); // her greeting
+    s.heard('dropped'); // a sound came back (so they hear her), but no words
     await vi.advanceTimersByTimeAsync(5100); // short (5 s), not the long the header chose
     expect(s.state.spoke).toEqual(['silence']);
     expect((await s.proactive[0]!('silence'))?.note).toBe('あいさつのあと。');
     // only once: the next time is as usual
     expect((await s.proactive[0]!('silence'))?.note).not.toBe('あいさつのあと。');
+    await s.k.stop();
+  });
+
+  it('her greeting gets nothing back at all: after 10 s she likely checks they can hear her', async () => {
+    const s = setup({}, { random: 0.5 }); // σ(2) = 88% > 0.5
+    await s.k.start();
+    await s.proactive[0]!('arrive');
+    s.k.bus.emit('brain.said', { said: 'きたよ', proactive: true, wait: 'normal', via: 'voice' });
+    await vi.advanceTimersByTimeAsync(9000);
+    expect(s.state.spoke).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1100);
+    expect(s.state.spoke).toEqual(['silence']);
+    expect((await s.proactive[0]!('silence'))?.note).toBe('聞こえてるか確かめる。');
+    expect(s.logs().some((l) => l.includes('checking they can hear her (88%)'))).toBe(true);
     await s.k.stop();
   });
 

@@ -28,6 +28,8 @@ export const initiativeConfigSchema = z
     jitter: z.number().min(0).max(0.9).default(0.25),
     /** Shortest time between two times she speaks first (seconds). */
     minGapSec: z.number().nonnegative().default(30),
+    /** Her greeting got nothing back at all for this long (seconds): she may check they can hear her. */
+    checkSec: z.number().positive().default(10),
   })
   .strict();
 export type InitiativeConfig = z.output<typeof initiativeConfigSchema>;
@@ -137,6 +139,10 @@ export class InitiativeModule implements NimbiModule {
       farewell: false,
       /** She just greeted (or said a word on being called in): the next time she speaks first, soon, with a topic. */
       greeted: false,
+      /** Nothing at all was heard since her greeting (not a sound, from anyone). */
+      unheard: false,
+      /** This time she speaks first to check they can hear her. */
+      checking: false,
       typingAt: 0,
     };
     const w = text.chance;
@@ -190,6 +196,24 @@ export class InitiativeModule implements NimbiModule {
         log(`  spoke first and got no answer, so not chasing (waited ${Math.round(waited)} s)`);
         return;
       }
+      // her greeting got nothing back at all: after checkSec, she likely checks they can hear her (2026-11-26, the owner)
+      if (pro.greeted && pro.unheard && text.checkNote) {
+        if (waited < cfg.checkSec) return recheck(cfg.checkSec, waited);
+        pro.unheard = false;
+        const p = sigmoid(w.check);
+        if (rnd() < p) {
+          pro.checking = true;
+          if (!talk.speakUp()) {
+            pro.checking = false;
+            return;
+          }
+          pro.lastAt = Date.now();
+          pro.spokeUp = true;
+          log(`  nothing back after her greeting for ${Math.round(waited)} s, so checking they can hear her (${Math.round(p * 100)}%)`);
+          return;
+        }
+        log(`  nothing back after her greeting for ${Math.round(waited)} s; not checking (${Math.round(p * 100)}%)`);
+      }
       const gap = cfg.minGapSec * 1000 - (Date.now() - pro.lastAt);
       if (gap > 0) return set(() => fire(waited + gap / 1000), gap);
       void judge(waited);
@@ -222,9 +246,15 @@ export class InitiativeModule implements NimbiModule {
       // a greeting or a word on being called in: right after it she soon brings something up (2026-11-25, the owner)
       if (kind === 'greet' || kind === 'arrive') {
         pro.greeted = true;
+        pro.unheard = true;
         return undefined;
       }
       if (kind !== 'silence') return undefined;
+      if (pro.checking) {
+        pro.checking = false;
+        pro.greeted = false;
+        return { note: text.checkNote };
+      }
       if (pro.greeted) {
         pro.greeted = false;
         log('  speaking first right after the greeting: with a topic about them');
@@ -244,6 +274,7 @@ export class InitiativeModule implements NimbiModule {
       schedule();
     });
     ctx.bus.on('brain.heard', (e) => {
+      pro.unheard = false;
       if (e.via === 'text') cancel();
       if (e.kind === 'turn' || e.kind === 'backchannel' || e.kind === 'dropped') {
         pro.lastText = e.via === 'text';
@@ -259,9 +290,15 @@ export class InitiativeModule implements NimbiModule {
       // nothing to answer (a short sound, a backchannel while she talked): get ready to speak first again
       if (!talk.busy) schedule();
     });
-    ctx.bus.on('hear.start', () => cancel());
+    ctx.bus.on('hear.start', () => {
+      pro.unheard = false;
+      cancel();
+    });
     // someone else talking in the call: not now; when they finish, the silence is counted again
-    ctx.bus.on('hear.other-start', () => cancel());
+    ctx.bus.on('hear.other-start', () => {
+      pro.unheard = false;
+      cancel();
+    });
     ctx.bus.on('hear.other', () => {
       if (!talk.busy) schedule();
     });
