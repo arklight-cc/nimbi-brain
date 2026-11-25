@@ -28,8 +28,6 @@ export const initiativeConfigSchema = z
     jitter: z.number().min(0).max(0.9).default(0.25),
     /** Shortest time between two times she speaks first (seconds). */
     minGapSec: z.number().nonnegative().default(30),
-    /** Her greeting got nothing back at all for this long (seconds): she may check they can hear her. */
-    checkSec: z.number().positive().default(10),
   })
   .strict();
 export type InitiativeConfig = z.output<typeof initiativeConfigSchema>;
@@ -41,6 +39,12 @@ type InitiativeChance = InitiativeText['chance'];
 export function speakChance(w: InitiativeChance, o: { lively: number; stage: number; weak: number; ignored: number; score: number | null }): number {
   const judge = o.score === null ? 0 : w.judge * (o.score / 100 - 0.5);
   return sigmoid(w.bias + w.lively * o.lively + w.closeness * o.stage + w.weak * o.weak + w.ignored * o.ignored + judge);
+}
+
+/** The chance to check on them now (are you listening, what did you think, can you hear me). */
+export function checkChance(w: InitiativeChance, o: { stage: number; quietSec: number; ignored: number; unheard: boolean }): number {
+  const c = w.check;
+  return sigmoid(c.bias + c.closeness * o.stage + c.wait * (1 - Math.exp(-o.quietSec / c.waitSec)) + c.ignored * o.ignored + (o.unheard ? c.unheard : 0));
 }
 
 /** The chance the reply is told the owner's answers are thin. */
@@ -141,8 +145,8 @@ export class InitiativeModule implements NimbiModule {
       greeted: false,
       /** Nothing at all was heard since her greeting (not a sound, from anyone). */
       unheard: false,
-      /** This time she speaks first to check they can hear her. */
-      checking: false,
+      /** This time she speaks first to check on them: can they hear her, or are they listening. */
+      checking: false as false | 'heard' | 'listening',
       typingAt: 0,
     };
     const w = text.chance;
@@ -196,24 +200,6 @@ export class InitiativeModule implements NimbiModule {
         log(`  spoke first and got no answer, so not chasing (waited ${Math.round(waited)} s)`);
         return;
       }
-      // her greeting got nothing back at all: after checkSec, she likely checks they can hear her (2026-11-26, the owner)
-      if (pro.greeted && pro.unheard && text.checkNote) {
-        if (waited < cfg.checkSec) return recheck(cfg.checkSec, waited);
-        pro.unheard = false;
-        const p = sigmoid(w.check);
-        if (rnd() < p) {
-          pro.checking = true;
-          if (!talk.speakUp()) {
-            pro.checking = false;
-            return;
-          }
-          pro.lastAt = Date.now();
-          pro.spokeUp = true;
-          log(`  nothing back after her greeting for ${Math.round(waited)} s, so checking they can hear her (${Math.round(p * 100)}%)`);
-          return;
-        }
-        log(`  nothing back after her greeting for ${Math.round(waited)} s; not checking (${Math.round(p * 100)}%)`);
-      }
       const gap = cfg.minGapSec * 1000 - (Date.now() - pro.lastAt);
       if (gap > 0) return set(() => fire(waited + gap / 1000), gap);
       void judge(waited);
@@ -226,17 +212,28 @@ export class InitiativeModule implements NimbiModule {
       if (seq !== pro.seq || someoneTalking() || joined() === null) return;
       pro.judged++;
       const o = { lively: lively(), stage: stage(), weak: pro.weak, ignored: pro.ignored, score };
-      const chance = speakChance(w, o);
-      const why = `the moment ${score ?? 'unknown'}/100, lively ${o.lively.toFixed(2)}, closeness ${o.stage}, thin ${o.weak}, unanswered ${o.ignored} -> ${Math.round(chance * 100)}%`;
-      if (rnd() >= chance) {
-        const next = Math.min(waited * 2, waited + 300);
+      // two ways, each its own chance (2026-11-26, the owner): checking on them (likelier the less close and the
+      // longer the silence), or a topic (likelier the closer). One die: below check, a check; else a topic by its share.
+      const unheard = pro.greeted && pro.unheard;
+      const pc = text.checkNote || text.checkInNote ? checkChance(w, { stage: o.stage, quietSec: waited, ignored: o.ignored, unheard }) : 0;
+      const pt = speakChance(w, o);
+      const why = `the moment ${score ?? 'unknown'}/100, lively ${o.lively.toFixed(2)}, closeness ${o.stage}, thin ${o.weak}, unanswered ${o.ignored}${unheard ? ', nothing back since her greeting' : ''} -> check ${Math.round(pc * 100)}%, topic ${Math.round(pt * 100)}%`;
+      const die = rnd();
+      const how: 'check' | 'topic' | null = die < pc ? 'check' : die < pc + (1 - pc) * pt ? 'topic' : null;
+      if (!how) {
+        const next = Math.min(waited * 1.5, waited + 120);
         log(`  not speaking first yet (quiet ${Math.round(waited)} s; ${why}; looking again at ${Math.round(next)} s)`);
         return recheck(next, waited);
       }
-      if (!talk.speakUp()) return;
+      pro.checking = how === 'check' ? (unheard ? 'heard' : 'listening') : false;
+      if (!talk.speakUp()) {
+        pro.checking = false;
+        return;
+      }
       pro.lastAt = Date.now();
       pro.spokeUp = true;
-      log(`  speaking first (quiet ${Math.round(waited)} s; wait ${pro.wait ?? 'normal'}; ${why}${weakNow() ? '; thin answers' : ''})`);
+      pro.unheard = false;
+      log(`  speaking first: ${how === 'check' ? (unheard ? 'checking they can hear her' : 'checking on them') : 'a topic'} (quiet ${Math.round(waited)} s; wait ${pro.wait ?? 'normal'}; ${why}${weakNow() ? '; thin answers' : ''})`);
     };
 
     /** Topic candidates from memory (empty without it). */
@@ -251,9 +248,10 @@ export class InitiativeModule implements NimbiModule {
       }
       if (kind !== 'silence') return undefined;
       if (pro.checking) {
+        const c = pro.checking;
         pro.checking = false;
         pro.greeted = false;
-        return { note: text.checkNote };
+        return { note: c === 'heard' ? text.checkNote || text.checkInNote : text.checkInNote || text.checkNote };
       }
       if (pro.greeted) {
         pro.greeted = false;

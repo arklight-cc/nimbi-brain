@@ -70,6 +70,7 @@ judgeIgnored = "無視された。"
 weakNote = "反応が薄い。"
 afterGreetNote = "あいさつのあと。"
 checkNote = "聞こえてるか確かめる。"
+checkInNote = "聞いてるか聞く。"
 styleNote = "今回は{style}話す。"
 
 [[initiative.styles]]
@@ -82,6 +83,10 @@ text = "候補から"
 weight = 1
 weakWeight = 1
 topics = true
+
+# the tests count waits with the old wait base (1.6 - L)
+[initiative.chance]
+waitBase = 1.6
 
 [presence]
 byeNote = "お別れなら bye と書く。"

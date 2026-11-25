@@ -103,30 +103,46 @@ export const personaSchema = z
         weakNote: z.string(),
         /** Speaking first right after a greeting: bring up something about them (with topic candidates). */
         afterGreetNote: z.string().default(''),
-        /** Her greeting got nothing back at all (no voice): check they can hear her. */
+        /** Checking on them, when her greeting got nothing back at all (no voice): can they hear her. */
         checkNote: z.string().default(''),
+        /** Checking on them after something she said got no reaction: are they listening, what did they think (no new topic). */
+        checkInNote: z.string().default(''),
         /** {style}: the chosen style's text. */
         styleNote: z.string(),
         styles: z
           .array(z.object({ text: z.string(), weight: z.number().nonnegative(), weakWeight: z.number().nonnegative(), topics: z.boolean().default(false) }).strict())
           .min(1),
         /**
-         * Chances (initiative.ts). Speaking first when the wait is over:
-         *   P = 1 / (1 + e^-(bias + lively·L + closeness·stage + weak·thin answers in a row + ignored·unanswered in a row + judge·(score/100 - 0.5)))
-         * (score: the judge's 0 to 100). The wait: header wait × (waitBase - L) × 2^unanswered × jitter.
+         * Chances (initiative.ts). When the wait is over she may speak first in two ways, each with its own chance
+         * (2026-11-26, the owner): checking on them (are you listening? what did you think? can you hear me?), likelier
+         * the less close they are and the longer the silence; or bringing something up (a topic), likelier the closer:
+         *   check = σ(check.bias + check.closeness·stage + check.wait·(1 - e^(-quiet seconds / check.waitSec))
+         *             + check.ignored·unanswered + check.unheard·[nothing at all came back after her greeting])
+         *   topic = σ(bias + lively·L + closeness·stage + weak·thin answers in a row + ignored·unanswered + judge·(score/100 - 0.5))
+         * One die: below check she checks; else, with topic of the rest, a topic. (score: the judge's 0 to 100.)
+         * The wait: header wait × (waitBase - L) × 2^unanswered × jitter; not now, she looks again at 1.5× the silence.
          * Telling the reply the answers are thin: P = 1 - e^(-thin answers in a row / weakScale).
          */
         chance: z
           .object({
             bias: z.number().default(-0.5),
             lively: z.number().default(2),
-            closeness: z.number().default(0.3),
+            closeness: z.number().default(0.6),
             weak: z.number().default(-1),
             ignored: z.number().default(-0.7),
             judge: z.number().default(4),
-            /** Her greeting got nothing back at all: the chance she checks they can hear her is σ(check). */
-            check: z.number().default(2),
-            waitBase: z.number().positive().default(1.6),
+            check: z
+              .object({
+                bias: z.number().default(-1.2),
+                closeness: z.number().default(-0.6),
+                wait: z.number().default(2),
+                waitSec: z.number().positive().default(20),
+                ignored: z.number().default(-1),
+                unheard: z.number().default(1.5),
+              })
+              .strict()
+              .default({}),
+            waitBase: z.number().positive().default(1.2),
             weakScale: z.number().positive().default(1.5),
           })
           .strict()

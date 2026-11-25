@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Kernel, type LlmRequest, type NimbiModule } from '@arklight/nimbi-kernel';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { contentAfterSmallTalk, InitiativeModule, isFarewell, loadLang, loadPersona, PersonaModule, proactiveStyle, speakChance, weakChance, type ContextSource, type ProactiveSource } from '../src/index.ts';
+import { checkChance, contentAfterSmallTalk, InitiativeModule, isFarewell, loadLang, loadPersona, PersonaModule, proactiveStyle, speakChance, weakChance, type ContextSource, type ProactiveSource } from '../src/index.ts';
 
 const fixtures = join('test', 'fixtures');
 const persona = loadPersona(join(fixtures, 'persona-ja'));
@@ -116,17 +116,26 @@ describe('speaking first', () => {
     await s.k.stop();
   });
 
-  it('a low score means not now: it looks again when the silence has doubled', async () => {
-    const s = setup({}, { score: '20', random: 0.5 });
+  it('a low score means not now: it looks again when the silence is half as long again', async () => {
+    const s = setup({}, { score: '20', random: 0.55 });
     await s.k.start();
-    s.said('normal'); // 10 s
-    await vi.advanceTimersByTimeAsync(10_000);
-    // -0.5 + 2·0.6 - 1·1 (nothing came after her line) + 4·(0.2 - 0.5) = -1.5
-    expect(s.logs().at(-1)).toBe('  not speaking first yet (quiet 10 s; the moment 20/100, lively 0.60, closeness 0, thin 1, unanswered 0 -> 18%; looking again at 20 s)');
-    await vi.advanceTimersByTimeAsync(10_000);
+    s.said('normal'); // 10 s (× 1.025 by the dice)
+    await vi.advanceTimersByTimeAsync(10_300);
+    // check: -1.2 + 2·(1 - e^(-10/20)) = -0.41 -> 40%; topic: -0.5 + 2·0.6 - 1·1 + 4·(0.2 - 0.5) = -1.5 -> 18%
+    // the die 0.55: not below 40%, nor below 40% + 60%·18% = 51%
+    expect(s.logs().at(-1)).toBe('  not speaking first yet (quiet 10 s; the moment 20/100, lively 0.60, closeness 0, thin 1, unanswered 0 -> check 40%, topic 18%; looking again at 15 s)');
+    await vi.advanceTimersByTimeAsync(5200);
     expect(s.seen).toHaveLength(2);
-    expect(s.seen[1]!.messages[0]!.text).toContain('（20秒黙っている。）');
+    expect(s.seen[1]!.messages[0]!.text).toContain('（15秒黙っている。）');
     await s.k.stop();
+  });
+
+  it('two ways to speak first: checking on them when not close, a topic more often when close', async () => {
+    const w = persona.initiative!.chance;
+    const c = (stage: number, quietSec: number) => Math.round(checkChance(w, { stage, quietSec, ignored: 0, unheard: false }) * 100);
+    expect([c(0, 10), c(0, 30), c(3, 10), c(3, 30)]).toEqual([40, 59, 10, 19]);
+    const t = (stage: number) => Math.round(speakChance(w, { lively: 0.3, stage, weak: 0, ignored: 0, score: 50 }) * 100);
+    expect([t(0), t(3)]).toEqual([52, 87]);
   });
 
   it('no answer to speaking first: no chasing, and the next wait doubles', async () => {
@@ -185,17 +194,18 @@ describe('speaking first', () => {
     await s.k.stop();
   });
 
-  it('her greeting gets nothing back at all: after 10 s she likely checks they can hear her', async () => {
-    const s = setup({}, { random: 0.5 }); // σ(2) = 88% > 0.5
+  it('her greeting gets nothing back at all: soon she likely checks they can hear her', async () => {
+    const s = setup({}, { random: 0.5 });
     await s.k.start();
     await s.proactive[0]!('arrive');
-    s.k.bus.emit('brain.said', { said: 'きたよ', proactive: true, wait: 'normal', via: 'voice' });
-    await vi.advanceTimersByTimeAsync(9000);
+    s.k.bus.emit('brain.said', { said: 'きたよ', proactive: true, wait: 'normal', via: 'voice' }); // short after a greeting: 5 s
+    await vi.advanceTimersByTimeAsync(4900);
     expect(s.state.spoke).toEqual([]);
-    await vi.advanceTimersByTimeAsync(1100);
+    await vi.advanceTimersByTimeAsync(200);
+    // check: -1.2 + 2·(1 - e^(-5/20)) + 1.5 (nothing back) = 0.74 -> 68% > the die 0.5
     expect(s.state.spoke).toEqual(['silence']);
     expect((await s.proactive[0]!('silence'))?.note).toBe('聞こえてるか確かめる。');
-    expect(s.logs().some((l) => l.includes('checking they can hear her (88%)'))).toBe(true);
+    expect(s.logs().some((l) => l.includes('speaking first: checking they can hear her') && l.includes('check 68%'))).toBe(true);
     await s.k.stop();
   });
 
