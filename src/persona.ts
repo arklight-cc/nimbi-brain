@@ -156,6 +156,37 @@ export const personaSchema = z
           })
           .strict()
           .default({}),
+        /**
+         * Joining a call on her own (dropIn.ts, 2026-11-26). How much she wants to join someone's call:
+         *   W = σ(bias + closeness·stage + missed·(1 - e^(-hours since they talked / 12)) + chat·(1 - e^(-their lines in the last hour / 5))
+         *         + night·[night hours] + turnedDown·(times turned down or unanswered, halving every 6 h))
+         * Each minute she asks with chance W × perMinute. She waits for an answer waitMin × (1 + stretch·stage) × (0.5 + W)
+         * minutes, then asks again with chance W × 0.5^(times asked), at most askMax times.
+         */
+        dropIn: z
+          .object({
+            bias: z.number().default(-2),
+            closeness: z.number().default(0.8),
+            missed: z.number().default(1.5),
+            chat: z.number().default(1),
+            night: z.number().default(-1.5),
+            turnedDown: z.number().default(-1.2),
+            perMinute: z.number().min(0).max(1).default(0.15),
+            waitMin: z.number().positive().default(4),
+            stretch: z.number().nonnegative().default(0.5),
+            askMax: z.number().int().positive().default(2),
+            /** After she joins on her own and the room goes quiet: the chance she does not notice the moment, by how busy it was (× busy). */
+            missMoment: z.number().min(0).max(1).default(0.6),
+          })
+          .strict()
+          .default({}),
+        /** Her turn to ask to join: {name} {place} {usual} (usualMark when it is her usual place). */
+        askNote: z.string().default(''),
+        /** Asking once more (no answer): {name} {place}. */
+        askAgainNote: z.string().default(''),
+        /** With the answer of someone she asked: {place}. */
+        askedNote: z.string().default(''),
+        usualMark: z.string().default(''),
       })
       .strict()
       .optional(),
@@ -169,6 +200,8 @@ export const personaSchema = z
         /** The owner may be inviting her to a call, and is in one / is not. */
         callIn: z.string(),
         callOut: z.string(),
+        /** ...is in no call, but she has a usual place: ask "the usual place?" and join there to wait ({place}). */
+        callUsual: z.string().default(''),
         /** A message that was only her name. */
         called: z.string(),
         /** {sec}: how long no answer. */
@@ -396,6 +429,8 @@ export const personaSchema = z
         turnGreet: z.string(),
         turnArrive: z.string(),
         turnDm: z.string(),
+        /** In text: her turn to ask whether she may join someone's call (the details are in the note). */
+        turnAsk: z.string().default(''),
         /** In text, right after her own message: one more, or nothing. */
         turnMore: z.string().default(''),
         /** Said where a secret was about to slip out (the rest of the reply is not said). Empty: no cutting. */

@@ -256,6 +256,20 @@ export class ConversationLog {
     return r?.t ?? null;
   }
 
+  /** How many times that person said something since a time (anywhere). */
+  spokeSince(speakerId: string, since: number): number {
+    const r = this.db.prepare(`SELECT COUNT(*) AS n FROM turns WHERE role = 'user' AND started_at >= ? AND speaker_id = ?`).get(since, speakerId) as { n: number } | undefined;
+    return r?.n ?? 0;
+  }
+
+  /** Where that person last said something (the conversation's place), or null. */
+  lastPlaceOf(speakerId: string): string | null {
+    const r = this.db
+      .prepare(`SELECT s.channel_id AS place FROM turns t JOIN sessions s ON s.id = t.session_id WHERE t.role = 'user' AND t.speaker_id = ? ORDER BY t.started_at DESC LIMIT 1`)
+      .get(speakerId) as { place: string | null } | undefined;
+    return r?.place ?? null;
+  }
+
   /** Every conversation, oldest first. */
   allSessions(): SessionRow[] {
     return this.db

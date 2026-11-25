@@ -119,13 +119,34 @@ type Conv = { key?: string; dialogue: Dialogue; state: { ac: AbortController | n
 /** The owner, when the driver does not say who wrote (the dm command, older drivers). */
 const OWNER: TextAuthor = { id: '', name: '', owner: true };
 
+/** A call she would like to join: its id and name, and whether it is her usual place. */
+export type CallToAsk = { channelId: string; name: string; usual: boolean };
+
+export interface TextAskService {
+  /**
+   * Asks someone in text whether she may join their call (a message she writes herself): by DM, or with a mention
+   * in a channel. again: asking once more after no answer. Resolves whether a message was sent.
+   */
+  askToJoin(person: TextAuthor, call: CallToAsk, via: TextPlace, o?: { again?: boolean }): Promise<boolean>;
+}
+
+declare module '@arklight/nimbi-kernel' {
+  interface NimbiEvents {
+    /** Someone she asked answered: whether she joined (their yes) or not. */
+    'brain.join-answer': { personId: string; joined: boolean };
+  }
+  interface NimbiServices {
+    textAsk: TextAskService;
+  }
+}
+
 /** A text service that sends nowhere (no text driver; the dm command still works, its answers are only logged). */
 const nowhere: TextService = { maxLength: 1900, send: async () => {}, typing: async () => {}, react: async () => {} };
 
 export class TextTalkModule implements NimbiModule {
   readonly id = 'brain.text';
   readonly configSection = 'text';
-  readonly provides = [];
+  readonly provides = ['textAsk'];
   readonly needs = ['persona', 'talk', 'llm'];
   readonly wants = ['text', 'presence', 'voice', 'memory'];
   private readonly timers = new Set<ReturnType<typeof setTimeout>>();
@@ -137,7 +158,7 @@ export class TextTalkModule implements NimbiModule {
 
   async start(ctx: ModuleContext): Promise<void> {
     const cfg = parseSection(textTalkConfigSchema, ctx.config, 'text');
-    const { persona, lang } = ctx.services.get('persona');
+    const { persona, lang, settings } = ctx.services.get('persona');
     const t = persona.text;
     if (!t) throw new Error('the persona has no [text], which the text conversation needs');
     if (!persona.initiative) throw new Error('the persona has no [initiative] (the judge lines are shared)');
@@ -338,6 +359,12 @@ export class TextTalkModule implements NimbiModule {
       }
     };
 
+    // ---- invitations and asking to join ----
+    let inviteUntil = 0;
+    const pr = persona.presence;
+    const OWNER_KEY = '';
+    const asked = new Map<string, { call: CallToAsk; at: number }>();
+
     // ---- answering ----
     const answer = async (said: string, at: Place, from: TextAuthor) => {
       if (from.owner && ownerInCall()) return talk.chat(said);
@@ -364,13 +391,20 @@ export class TextTalkModule implements NimbiModule {
       const line = from.owner ? said : mark(from.name, said);
       const user = state.pending ? `${state.pending}\n${line}` : line;
       state.pending = user;
-      // maybe an invitation (the owner's): if she joins, she writes join (if the owner is in no call, she tells them to join one first)
-      const invited = from.owner && (callRequest?.test(user) ?? false);
+      // maybe an invitation (the owner's): if she joins, she writes join (if the owner is in no call: her usual place,
+      // "the usual place?", or she tells them to join one first). It lasts a few minutes, for "yes" after her question.
+      if (from.owner && (callRequest?.test(user) ?? false)) inviteUntil = Date.now() + 5 * 60_000;
+      const invited = from.owner && inviteUntil > Date.now();
+      const usual = presence()?.usualPlace?.() ?? null;
+      const callNote = voice()?.ownerChannel() ? t.callIn : usual && t.callUsual ? fill(t.callUsual, { place: usual.name }) : t.callOut;
+      // someone she asked whether she may join their call
+      const ask = asked.get(from.owner ? OWNER_KEY : from.id);
+      const askNote = ask && Date.now() - ask.at < 30 * 60_000 && pr?.askedNote ? fill(pr.askedNote, { place: ask.call.name }) : '';
       // near the day's limit with someone: she tends to wind the talk down
       const n = repliesTo(from.id) + 1;
       const windDown = !from.owner && rnd() < windDownChance(n, cfg.windDownFrom, cfg.perDay);
       if (windDown) log(`  winding the talk down (reply ${n} of ${cfg.perDay} today)`);
-      const note = `${placeNote(at.place)}${t.oneNote}${at.local ? '' : t.reactionNote}${invited ? (voice()?.ownerChannel() ? t.callIn : t.callOut) : ''}${windDown ? t.windDownNote : ''}`;
+      const note = `${placeNote(at.place)}${t.oneNote}${at.local ? '' : t.reactionNote}${invited ? callNote : ''}${askNote}${windDown ? t.windDownNote : ''}`;
       try {
         // the time to read (the reply is made meanwhile)
         const read = at.local ? Promise.resolve(true) : pause(readMs(rnd), ac.signal);
@@ -395,9 +429,21 @@ export class TextTalkModule implements NimbiModule {
           if (!at.local) await send(at.place, r.text);
           if (from.owner) pace.lastSentAt = Date.now();
         }
+        if (askNote) {
+          // the answer of someone she asked: join (she came on her own, so she listens first) or not
+          asked.delete(from.owner ? OWNER_KEY : from.id);
+          const yes = r.header?.act === 'join';
+          ctx.bus.emit('brain.join-answer', { personId: from.owner ? memory()?.settings.ownerId ?? 'owner' : from.id, joined: yes });
+          if (yes) {
+            if (!(await presence()?.joinCall(ask!.call.channelId, `${who} said yes in ${where}`, { dropIn: true }))) log('  could not join their call');
+            return;
+          }
+          log(`  ${who} did not say yes to her joining`);
+        }
         if (r.header?.act === 'join' && from.owner) {
-          // invited: no follow-up, she joins
-          if (!(await presence()?.joinOwner(`called in ${where}`, { arrive: true }))) log('  said she would join, but the owner is in no call');
+          // invited: no follow-up, she joins (the owner's call, or her usual place to wait)
+          inviteUntil = 0;
+          if (!(await presence()?.joinOwner(`called in ${where}`, { arrive: true }))) log('  said she would join, but the owner is in no call and she has no usual place');
           return;
         }
         // maybe one more, and another (a new message ends it); not while winding down; after a goodbye less often
@@ -449,6 +495,36 @@ export class TextTalkModule implements NimbiModule {
       channelUntil.set(k, Date.now() + cfg.channelWindowMinutes * 60_000);
       void answer(s, { place, messageId: id }, from);
     });
+
+    // ---- asking whether she may join someone's call (2026-11-26, the owner) ----
+    const askToJoin: TextAskService['askToJoin'] = async (person, call, via, o = {}) => {
+      if (!pr?.askNote) return false;
+      const c = person.owner ? main : convFor(via.kind === 'dm' ? { kind: 'dm', userId: person.id } : via, person);
+      if (c.state.ac) return false; // a reply is being made there
+      const ac = new AbortController();
+      c.state.ac = ac;
+      try {
+        const vars = { name: person.owner ? settings.userName || '' : person.name, place: call.name, usual: call.usual ? pr.usualMark : '' };
+        const note = `${placeNote(via)}${t.oneNote}${fill(o.again ? pr.askAgainNote : pr.askNote, vars)}`;
+        const context = withNote(await talk.textContext(person.owner ? '' : mark(person.name, '')), note);
+        const r = await replyText(c.dialogue, '', { proactive: 'ask', context, signal: ac.signal });
+        if (ac.signal.aborted || !r.text) return false;
+        c.dialogue.record({ user: '', assistant: r.text, cut: false, header: r.header }, { assistant: keep(c, r.text, r.header) });
+        ctx.bus.emit('brain.said', { said: r.text, proactive: true, move: r.header?.move, mood: r.header?.mood, wait: r.header?.wait, act: r.header?.act, via: 'text' });
+        log(`her (${label(via)}, asking ${person.owner ? 'the owner' : person.name} whether she may join ${call.name}${o.again ? ', again' : ''}) "${r.text}"`);
+        await text.send(via, r.text, via.kind === 'channel' ? { mention: person.id } : undefined).catch((e: unknown) => log(`cannot send to ${label(via)}: ${e instanceof Error ? e.message : String(e)}`));
+        asked.set(person.owner ? OWNER_KEY : person.id, { call, at: Date.now() });
+        // in a channel, what they say there next is for her (no mention needed)
+        if (via.kind === 'channel') channelUntil.set(`${via.channelId}:${person.id}`, Date.now() + cfg.channelWindowMinutes * 60_000);
+        return true;
+      } catch (e) {
+        if (!ac.signal.aborted) log(`could not ask to join in ${label(via)}: ${e instanceof Error ? e.message : String(e)}`);
+        return false;
+      } finally {
+        if (c.state.ac === ac) c.state.ac = null;
+      }
+    };
+    ctx.services.provide('textAsk', { askToJoin });
   }
 
   async stop(): Promise<void> {

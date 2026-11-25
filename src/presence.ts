@@ -34,6 +34,8 @@ export const presenceConfigSchema = z
     byeTurns: z.number().int().nonnegative().default(3),
     /** The owner left the call and did not come back for this long (seconds): the call ends. */
     endCallAfterLeaveSeconds: z.number().nonnegative().default(60),
+    /** Joined her usual place to wait for the owner (invited while they were in no call): how long she waits alone (seconds). */
+    waitAloneSeconds: z.number().nonnegative().default(300),
   })
   .strict();
 export type PresenceConfig = z.output<typeof presenceConfigSchema>;
@@ -41,8 +43,15 @@ export type PresenceConfig = z.output<typeof presenceConfigSchema>;
 export type CallEndReason = 'owner-left' | 'goodbye' | 'asked' | 'removed';
 
 export interface PresenceService {
-  /** Joins the call the owner is in. arrive: she was called, so she says a word once in. */
+  /**
+   * Joins the call the owner is in; when they are in none, her usual place, to wait for them there.
+   * arrive: she was called, so she says a word once in (only when someone is there).
+   */
   joinOwner(why: string, o?: { arrive?: boolean }): Promise<boolean>;
+  /** Joins a call. arrive: a word once in. dropIn: she came on her own, so she listens first. */
+  joinCall(channelId: string, why: string, o?: { arrive?: boolean; dropIn?: boolean }): Promise<boolean>;
+  /** The call she joins most (at least twice), or null. */
+  usualPlace(): { channelId: string; name: string } | null;
   /** Leaves the call and ends it. */
   leave(why: string): void;
 }
@@ -82,6 +91,7 @@ export class PresenceModule implements NimbiModule {
   readonly provides = ['presence'];
   readonly needs = ['persona', 'talk', 'hearing', 'speech'];
   readonly wants = ['voice', 'memory', 'liveliness'];
+  private interval: ReturnType<typeof setInterval> | null = null;
   private readonly timers = new Set<ReturnType<typeof setTimeout>>();
   private readonly random: () => number;
 
@@ -136,6 +146,8 @@ export class PresenceModule implements NimbiModule {
       holding: false,
       /** Something was said since start (then a call from before the restart is not ended). */
       heardSinceStart: false,
+      /** She joined her usual place to wait for the owner. */
+      waitAlone: false,
     };
     const joined = () => voice()?.channelId ?? null;
     /** The call she is in, or (staying) the one she will be in. */
@@ -143,6 +155,34 @@ export class PresenceModule implements NimbiModule {
     const ownerInCall = () => {
       const ch = voice()?.ownerChannel() ?? null;
       return ch !== null && ch === here();
+    };
+    /** Someone (the owner or anyone else) is in her call. */
+    const someoneThere = () => ownerInCall() || (voice()?.calls().find((c) => c.channelId === here())?.people.length ?? 0) > 0;
+
+    // the calls she joined, to know her usual place (2026-11-26, the owner)
+    const placesPath = join(ctx.dataDir, 'places.json');
+    type PlaceStat = { name: string; joins: number; lastAt: number };
+    let places: Record<string, PlaceStat> = {};
+    try {
+      if (existsSync(placesPath)) places = JSON.parse(readFileSync(placesPath, 'utf8')) as Record<string, PlaceStat>;
+    } catch {
+      places = {};
+    }
+    const countPlace = (channelId: string) => {
+      const name = voice()?.calls().find((c) => c.channelId === channelId)?.name ?? places[channelId]?.name ?? channelId;
+      const p = places[channelId] ?? { name, joins: 0, lastAt: 0 };
+      places[channelId] = { name, joins: p.joins + 1, lastAt: Date.now() };
+      try {
+        writeFileSync(placesPath, JSON.stringify(places));
+      } catch {
+        // without it she only forgets her usual place
+      }
+    };
+    const usualPlace = (): { channelId: string; name: string } | null => {
+      const best = Object.entries(places)
+        .filter(([, p]) => p.joins >= 2)
+        .sort((a, b) => b[1].joins - a[1].joins || b[1].lastAt - a[1].lastAt)[0];
+      return best ? { channelId: best[0], name: best[1].name } : null;
     };
     const quiet = () => !hearing.speaking && !talk.busy && !speech.playing;
 
@@ -190,11 +230,39 @@ export class PresenceModule implements NimbiModule {
     /** She was called in: a word once she is in (the same wait as a greeting; not if they speak first). */
     const scheduleArrive = () => {
       cancelGreeting();
+      if (!someoneThere()) return; // nobody to say it to (waiting at her usual place)
       st.greet = later(() => {
         st.greet = null;
         if (joined() === null || !quiet()) return;
         if (talk.speakUp('arrive')) log('  called in, so saying a word');
       }, 1200);
+    };
+    /**
+     * She came on her own: she listens first. Once the room has been quiet for a few seconds she says a word, unless
+     * she misses the moment (likelier the busier it was); then she waits to be spoken to (2026-11-26, the owner).
+     */
+    const listenFirst = () => {
+      cancelGreeting();
+      const w = persona.presence!.dropIn;
+      let quietFor = 0;
+      let busiest = 0;
+      let waited = 0;
+      const look = () => {
+        st.greet = later(() => {
+          st.greet = null;
+          if (joined() === null) return;
+          const r = hearing.room();
+          busiest = Math.max(busiest, r.busy);
+          quietFor = r.talking === 0 && quiet() ? quietFor + 1 : 0;
+          waited++;
+          if (quietFor < 3 && waited < 90) return look();
+          const miss = w.missMoment * busiest;
+          if (quietFor < 3 || rnd() < miss)
+            return log(`  came on her own and listened; ${quietFor < 3 ? 'it never went quiet' : `missed the moment (busy ${Math.round(busiest * 100)}% -> ${Math.round(miss * 100)}%)`}, so she waits to be spoken to`);
+          if (talk.speakUp('greet')) log(`  came on her own and listened; quiet now, so a word (busy ${Math.round(busiest * 100)}%)`);
+        }, 1000);
+      };
+      look();
     };
     /** Cleans up after leaving (asked here, or removed by someone). */
     const left = (why: string, reason: CallEndReason) => {
@@ -216,28 +284,42 @@ export class PresenceModule implements NimbiModule {
       log(`left the call (${why})`);
       left(why, reason);
     };
-    const joinCall = async (channelId: string, why: string, o: { arrive?: boolean } = {}) => {
+    const joinCall = async (channelId: string, why: string, o: { arrive?: boolean; dropIn?: boolean } = {}) => {
       const v = voice();
       if (!v) return false;
       if (v.channelId === channelId) return true;
       log(`joining the call (${why})`);
       if (!(await v.join(channelId))) return false;
       if (onCall) writeMarker(channelId);
-      if (o.arrive) scheduleArrive();
+      countPlace(channelId);
+      st.waitAlone = false;
+      if (o.dropIn) listenFirst();
+      else if (o.arrive) scheduleArrive();
       return true;
     };
-    const startLeaveTimer = (atStartup = false) => {
+    const startLeaveTimer = (atStartup = false, seconds = cfg.endCallAfterLeaveSeconds) => {
       if (st.leave) return;
       st.leave = later(() => {
         st.leave = null;
-        // check again just before (right after start, someone there can look absent)
-        if (ownerInCall()) return;
+        // check again just before (right after start, someone there can look absent); anyone there keeps her
+        if (someoneThere()) return;
         // at startup this is for a call that ended while she was stopped; talk since then keeps it going
         if (atStartup && st.heardSinceStart) return;
         if (onCall && joined() !== null) leave('the owner left the call', 'owner-left');
         else endCall('the owner left the call', 'owner-left');
-      }, cfg.endCallAfterLeaveSeconds * 1000);
+      }, seconds * 1000);
     };
+    // while in a call: nobody left in it (the owner may have gone long ago, others now) starts the leave timer
+    this.interval = setInterval(() => {
+      if (joined() === null || st.leave) return;
+      if (someoneThere()) {
+        st.waitAlone = false;
+        return;
+      }
+      if (st.waitAlone) log(`  waiting alone at her usual place (up to ${cfg.waitAloneSeconds} s)`);
+      startLeaveTimer(false, st.waitAlone ? cfg.waitAloneSeconds : cfg.endCallAfterLeaveSeconds);
+    }, 30_000);
+    this.interval.unref?.();
 
     // a possible goodbye: the dice say whether she holds them back this time; the reply is told which
     talk.addContext(() => (joined() !== null && st.byeTurns > 0 ? { note: st.holding ? holdNote : byeNote } : undefined));
@@ -326,9 +408,15 @@ export class PresenceModule implements NimbiModule {
     const service: PresenceService = {
       joinOwner: async (why, o = {}) => {
         const ch = voice()?.ownerChannel() ?? null;
-        if (!ch) return false;
-        return joinCall(ch, why, o);
+        if (ch) return joinCall(ch, why, o);
+        const u = usualPlace();
+        if (!u) return false;
+        const ok = await joinCall(u.channelId, `${why}; the owner is in no call, so she waits at her usual place`, o);
+        if (ok && !someoneThere()) st.waitAlone = true;
+        return ok;
       },
+      joinCall: (channelId, why, o) => joinCall(channelId, why, o),
+      usualPlace,
       leave: (why) => leave(why),
     };
     ctx.services.provide('presence', service);
@@ -375,6 +463,8 @@ export class PresenceModule implements NimbiModule {
   }
 
   async stop(): Promise<void> {
+    if (this.interval) clearInterval(this.interval);
+    this.interval = null;
     for (const t of this.timers) clearTimeout(t);
     this.timers.clear();
   }

@@ -11,7 +11,7 @@ const owner: Session = { permissions: new Set(['observe', 'talk', 'control', 'me
 const provider = (id: string, impl: unknown): NimbiModule => ({ id, provides: [id], needs: [], start: async (ctx) => ctx.services.provide(id as never, impl as never), stop: async () => {} });
 
 function setup(config: Record<string, unknown> = {}, o: { random?: number | (() => number); dataRoot?: string; lively?: number } = {}) {
-  const s = { channel: null as string | null, owner: 'c1' as string | null, busy: false, speaking: false, playing: false, spoke: [] as string[], calls: [] as string[] };
+  const s = { channel: null as string | null, owner: 'c1' as string | null, busy: false, speaking: false, playing: false, spoke: [] as string[], calls: [] as string[], others: {} as Record<string, string[]>, room: { talking: 0, speakers: 0, busy: 0, overlap: 0, loudDb: -100 } };
   const contexts: ContextSource[] = [];
   const dataRoot = o.dataRoot ?? mkdtempSync(join(tmpdir(), 'presence-'));
   const k = new Kernel({ config: { persona: { dir: join(fixtures, 'persona-ja'), langDir: join(fixtures, 'lang-ja') }, presence: config }, dataRoot });
@@ -29,6 +29,16 @@ function setup(config: Record<string, unknown> = {}, o: { random?: number | (() 
       return s.channel;
     },
     ownerChannel: () => s.owner,
+    calls: () => {
+      const by = new Map<string, { channelId: string; name: string; people: { id: string; name: string; owner: boolean }[] }>();
+      const add = (ch: string, id: string, isOwner: boolean) => {
+        if (!by.has(ch)) by.set(ch, { channelId: ch, name: `vc-${ch}`, people: [] });
+        by.get(ch)!.people.push({ id, name: id, owner: isOwner });
+      };
+      if (s.owner) add(s.owner, 'owner', true);
+      for (const [ch, ids] of Object.entries(s.others)) for (const id of ids) add(ch, id, false);
+      return [...by.values()];
+    },
     join: async (ch: string) => {
       s.channel = ch;
       s.calls.push(`join ${ch}`);
@@ -46,7 +56,7 @@ function setup(config: Record<string, unknown> = {}, o: { random?: number | (() 
     new PersonaModule(),
     new PresenceModule({ random: typeof o.random === 'function' ? o.random : () => (o.random as number | undefined) ?? 0.9, now: () => new Date(2026, 10, 24, 22, 0).getTime() }),
     provider('talk', talk),
-    provider('hearing', { get speaking() { return s.speaking; } }),
+    provider('hearing', { get speaking() { return s.speaking; }, room: () => s.room }),
     provider('speech', { get playing() { return s.playing; }, clear: () => s.calls.push('clear') }),
     provider('voice', voice),
     ...(o.lively === undefined ? [] : [provider('liveliness', { value: o.lively, parts: () => ({}), silence: () => {} })]),
@@ -230,6 +240,70 @@ describe('presence', () => {
     expect(p.ended).toEqual(['removed']);
     expect((await p.exec('leave')).out).toEqual(['ERR leave: not in a call']);
     await p.k.stop();
+  });
+
+  it('her usual place: invited while the owner is in no call, she waits there, and leaves if they never come', async () => {
+    const p = setup({ waitAloneSeconds: 120 });
+    await p.k.start();
+    const presence = p.k.services.get('presence');
+    // she has been in c3 twice (someone was there, so its name is known)
+    p.s.others = { c3: ['u2'] };
+    for (let i = 0; i < 2; i++) {
+      await presence.joinCall('c3', 'test');
+      p.s.channel = null;
+    }
+    expect(presence.usualPlace()).toEqual({ channelId: 'c3', name: 'vc-c3' });
+    p.s.others = {};
+    p.s.owner = null;
+    expect(await presence.joinOwner('invited', { arrive: true })).toBe(true);
+    expect(p.s.channel).toBe('c3');
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(p.s.spoke).toEqual([]); // nobody to say a word to
+    await vi.advanceTimersByTimeAsync(30_000 + 60_000);
+    expect(p.s.channel).toBe('c3'); // waiting alone: not after 60 s
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(p.s.channel).toBeNull();
+    expect(p.logs().some((l) => l.includes('waiting alone at her usual place'))).toBe(true);
+    await p.k.stop();
+  });
+
+  it('someone else still in her call keeps her there after the owner leaves', async () => {
+    const p = setup();
+    await p.k.start();
+    await p.k.services.get('presence').joinCall('c1', 'test');
+    p.s.others = { c1: ['u2'] };
+    p.s.owner = null;
+    p.k.bus.emit('voice.owner', { from: 'c1', to: null });
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(p.s.channel).toBe('c1');
+    p.s.others = {};
+    await vi.advanceTimersByTimeAsync(30_000 + 60_000);
+    expect(p.s.channel).toBeNull();
+    await p.k.stop();
+  });
+
+  it('came on her own: listens first, a word once it is quiet, or she misses the moment in a busy room', async () => {
+    const quietRoom = setup({}, { random: 0.5 });
+    await quietRoom.k.start();
+    quietRoom.s.room = { talking: 1, speakers: 2, busy: 0.2, overlap: 0, loudDb: -20 };
+    await quietRoom.k.services.get('presence').joinCall('c1', 'test', { dropIn: true });
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(quietRoom.s.spoke).toEqual([]); // someone is talking
+    quietRoom.s.room = { ...quietRoom.s.room, talking: 0 };
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(quietRoom.s.spoke).toEqual(['greet']); // miss 0.6 × 0.2 = 12% < the dice 0.5
+    await quietRoom.k.stop();
+
+    const busyRoom = setup({}, { random: 0.5 });
+    await busyRoom.k.start();
+    busyRoom.s.room = { talking: 2, speakers: 3, busy: 0.9, overlap: 0.4, loudDb: -15 };
+    await busyRoom.k.services.get('presence').joinCall('c1', 'test', { dropIn: true });
+    await vi.advanceTimersByTimeAsync(4000);
+    busyRoom.s.room = { ...busyRoom.s.room, talking: 0 };
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(busyRoom.s.spoke).toEqual([]); // 0.6 × 0.9 = 54% > 0.5: missed it
+    expect(busyRoom.logs().some((l) => l.includes('missed the moment'))).toBe(true);
+    await busyRoom.k.stop();
   });
 
   it('counts goodbyes down', () => {

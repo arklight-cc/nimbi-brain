@@ -36,7 +36,7 @@ function setup(replies: Record<string, string>, o: { score?: string; random?: nu
   const dialogue = make();
   /** The other conversations made (a DM with someone else, a channel), in order. */
   const others: Dialogue[] = [];
-  const s = { sent: [] as string[], typing: 0, reacted: [] as string[], chats: [] as string[], joins: [] as string[], channel: null as string | null, owner: null as string | null };
+  const s = { sent: [] as string[], typing: 0, reacted: [] as string[], chats: [] as string[], joins: [] as string[], channel: null as string | null, owner: null as string | null, usual: null as { channelId: string; name: string } | null };
   const k = new Kernel({ config: { persona: { dir: join(fixtures, 'persona-ja'), langDir: join(fixtures, 'lang-ja') }, text: o.config ?? {} }, dataRoot: mkdtempSync(join(tmpdir(), 'text-')) });
   k.add(
     new PersonaModule(),
@@ -67,7 +67,12 @@ function setup(replies: Record<string, string>, o: { score?: string; random?: nu
           }),
         ]),
     provider('voice', { get channelId() { return s.channel; }, ownerChannel: () => s.owner }),
-    provider('presence', { joinOwner: async (why: string) => (s.joins.push(why), s.owner !== null), leave: () => {} }),
+    provider('presence', {
+      joinOwner: async (why: string) => (s.joins.push(why), s.owner !== null || s.usual !== null),
+      joinCall: async (ch: string, _why: string, o: { dropIn?: boolean } = {}) => (s.joins.push(`${ch}${o.dropIn ? ' (on her own)' : ''}`), true),
+      usualPlace: () => s.usual,
+      leave: () => {},
+    }),
   );
   const msg = (text: string, place: TextPlace = DM, mentioned = false, id = 'm1', from = OWNER) => k.bus.emit('text.message', { id, place, text, mentioned, from });
   return { k, s, seen, msg, dialogue, others };
@@ -313,6 +318,37 @@ describe('talking with others', () => {
     expect(t.s.sent).toEqual(['DM: ふーん。']);
     expect(t.dialogue.lines).toEqual([]);
     expect(t.others[0]!.lines.map((l) => l.text)).toEqual(['［たなか］やっほー', 'ふーん。']);
+    await t.k.stop();
+  });
+
+  it('asks someone whether she may join their call; their yes joins it, and she came on her own', async () => {
+    const t = setup({ 入っていいか聞く番: '⟦react happy⟧\nねえ、ざつだん入っていい？', いいよ: '⟦react happy join⟧\nやった、行く！' }, { config: { follow: false } });
+    await t.k.start();
+    const sent = await t.k.services.get('textAsk').askToJoin(TANAKA, { channelId: 'c9', name: 'ざつだん', usual: true }, { kind: 'dm', userId: 'u2' });
+    expect(sent).toBe(true);
+    expect(t.s.sent).toEqual(['DM: ねえ、ざつだん入っていい？']);
+    expect(t.seen[0]!.messages.at(-1)!.text).toContain('たなかがざつだん（いつもの）にいる。聞く。');
+    const answers: unknown[] = [];
+    t.k.bus.on('brain.join-answer', (e) => void answers.push(e));
+    t.msg('いいよ', { kind: 'dm', userId: 'u2' }, false, 'm3', TANAKA);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(t.seen[1]!.messages.at(-1)!.text).toContain('ざつだんに入っていいか聞いた。');
+    expect(t.s.joins).toEqual(['c9 (on her own)']);
+    expect(answers).toEqual([{ personId: 'u2', joined: true }]);
+    await t.k.stop();
+  });
+
+  it('invited while the owner is in no call: with a usual place she asks "the usual place?", and a yes joins there', async () => {
+    const t = setup({ はいろ: '⟦react happy⟧\nいつものざつだんでいい？', うん: '⟦react happy join⟧\nおっけー、先に入ってる。' }, { config: { follow: false } });
+    t.s.usual = { channelId: 'c9', name: 'ざつだん' };
+    await t.k.start();
+    t.msg('通話はいろ');
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(t.seen[0]!.messages.at(-1)!.text).toContain('いつものざつだんでいいか聞く。');
+    t.msg('うん');
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(t.seen[1]!.messages.at(-1)!.text).toContain('いつものざつだんでいいか聞く。'); // "yes" alone still counts as the invitation
+    expect(t.s.joins).toEqual(['called in DM']);
     await t.k.stop();
   });
 

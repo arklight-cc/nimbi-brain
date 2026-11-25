@@ -70,7 +70,7 @@ export function secretAt(text: string, secrets: readonly string[]): number {
 }
 
 /** Whose turn it is when she speaks first. */
-export type Proactive = boolean | 'silence' | 'greet' | 'arrive' | 'dm' | 'more';
+export type Proactive = boolean | 'silence' | 'greet' | 'arrive' | 'dm' | 'more' | 'ask';
 
 const chars = (s: string) => [...s].length;
 
@@ -313,7 +313,7 @@ export class Dialogue {
     const topics = ctx.topics ? `${ctx.topics}\n\n` : '';
     const body = userText ? `${userText}\n\n` : '';
     const turnNote =
-      proactive === 'greet' ? d.turnGreet : proactive === 'arrive' ? d.turnArrive : proactive === 'dm' ? d.turnDm : proactive === 'more' ? d.turnMore : proactive ? d.turnSilence : '';
+      proactive === 'greet' ? d.turnGreet : proactive === 'arrive' ? d.turnArrive : proactive === 'dm' ? d.turnDm : proactive === 'more' ? d.turnMore : proactive === 'ask' ? d.turnAsk : proactive ? d.turnSilence : '';
     // phrases used again and again in recent replies (counted by code)
     const repeat = repeatNote(this.history.filter((u) => u.role === 'assistant').map((u) => u.text), this.o.persona, lang);
     // her last reply was stopped at a secret: she is told, once (how she takes it is hers; 2026-11-25, the owner)
