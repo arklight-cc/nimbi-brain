@@ -380,7 +380,7 @@ export class TextTalkModule implements NimbiModule {
     });
 
     // ---- invitations and asking to join ----
-    let inviteUntil = 0;
+    const inviteUntil = new Map<string, number>();
     const pr = persona.presence;
     const OWNER_KEY = '';
     const asked = new Map<string, { call: CallToAsk; at: number }>();
@@ -417,12 +417,24 @@ export class TextTalkModule implements NimbiModule {
       const line = from.owner ? said : mark(from.name, said);
       const user = state.pending ? `${state.pending}\n${line}` : line;
       state.pending = user;
-      // maybe an invitation (the owner's): if she joins, she writes join (if the owner is in no call: her usual place,
-      // "the usual place?", or she tells them to join one first). It lasts a few minutes, for "yes" after her question.
-      if (from.owner && (callRequest?.test(user) ?? false)) inviteUntil = Date.now() + 5 * 60_000;
-      const invited = from.owner && inviteUntil > Date.now();
+      // maybe an invitation: if she joins, she writes join (the owner in no call: her usual place, "the usual place?", or
+      // she tells them to join one first). It lasts a few minutes, for "yes" after her question. Someone else's too
+      // (2026-11-26, the owner; within their replies a day), to their call, while she is in none.
+      const inviter = from.owner ? OWNER_KEY : from.id;
+      const theirCall = from.owner ? null : (voice()?.calls?.().find((c) => c.people.some((p) => p.id === from.id)) ?? null);
+      const free = (voice()?.channelId ?? null) === null;
+      if ((from.owner || free) && (callRequest?.test(user) ?? false)) inviteUntil.set(inviter, Date.now() + 5 * 60_000);
+      const invited = (inviteUntil.get(inviter) ?? 0) > Date.now() && (from.owner || free);
       const usual = presence()?.usualPlace?.() ?? null;
-      const callNote = voice()?.ownerChannel() ? t.callIn : usual && t.callUsual ? fill(t.callUsual, { place: usual.name }) : t.callOut;
+      const callNote = from.owner
+        ? voice()?.ownerChannel()
+          ? t.callIn
+          : usual && t.callUsual
+            ? fill(t.callUsual, { place: usual.name })
+            : t.callOut
+        : theirCall
+          ? t.callIn
+          : t.callOut;
       // someone she asked whether she may join their call
       const ask = asked.get(from.owner ? OWNER_KEY : from.id);
       const askNote = ask && Date.now() - ask.at < 30 * 60_000 && pr?.askedNote ? fill(pr.askedNote, { place: ask.call.name }) : '';
@@ -468,8 +480,14 @@ export class TextTalkModule implements NimbiModule {
         }
         if (r.header?.act === 'join' && from.owner) {
           // invited: no follow-up, she joins (the owner's call, or her usual place to wait)
-          inviteUntil = 0;
+          inviteUntil.delete(inviter);
           if (!(await presence()?.joinOwner(`called in ${where}`, { arrive: true }))) log('  said she would join, but the owner is in no call and she has no usual place');
+          return;
+        }
+        if (r.header?.act === 'join' && invited && theirCall) {
+          // someone else's invitation: their call, a word once in
+          inviteUntil.delete(inviter);
+          if (!(await presence()?.joinCall(theirCall.channelId, `${who} called her in ${where}`, { arrive: true }))) log(`  said she would join, but could not join ${theirCall.name}`);
           return;
         }
         // maybe one more, and another (a new message ends it); not while winding down; after a goodbye less often
