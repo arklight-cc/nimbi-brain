@@ -9,11 +9,18 @@
  *   (in a call: dozing, quiet; elsewhere: asleep again). How she looks dozing is the avatar's.
  * - Worn out in a call she dozes off there; tired, she is only told so (she may say good night herself).
  * - At a promise's time she reminds them.
+ * - Going to bed she does not fall asleep at once: in bed (away), sooner the more tired, later the more stirred up;
+ *   in bed she may still answer a message, sleepily, less likely as sleep comes (2026-11-26, the owner).
+ * - Dreams: through the night, each 90-minute cycle a chance of a dream, likelier towards morning, after short sleep
+ *   (rebound) and when she went to bed stirred up. On waking she may remember it (likelier when the dream was in the
+ *   last cycle, or when woken); then the model writes it from the last days' events, and the first reply is told.
+ *   Dreams are dreams: told only as one, and extraction keeps them apart from what happened.
  */
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseSection, z, type ModuleContext, type NimbiModule, type StatusService, type VoiceService } from '@arklight/nimbi-kernel';
 import { describeNow } from './dialogue/dialogue.ts';
+import { personaTraits } from './dialogue/prompt.ts';
 import { sigmoid } from './liveliness.ts';
 import type { Plan } from './memory/extract.ts';
 import type { Persona } from './persona.ts';
@@ -36,12 +43,16 @@ export const sleepConfigSchema = z
   .strict();
 export type SleepConfig = z.output<typeof sleepConfigSchema>;
 
-export type SleepState = 'awake' | 'asleep' | 'groggy' | 'dozing';
+export type SleepState = 'awake' | 'bed' | 'asleep' | 'groggy' | 'dozing';
 
 export interface SleepService {
   readonly state: SleepState;
   /** Asleep or dozing: she answers nothing. */
   readonly asleep: boolean;
+  /** In bed, asleep or dozing: away (no speaking first, no DMs, no joining). */
+  readonly away: boolean;
+  /** In bed: whether she answers this message (sleepily); less likely as sleep comes, and it keeps her up a little. */
+  bedReply(): boolean;
   /** 0 to 1. */
   energy(): number;
   /** Someone calls her while she sleeps (personId: absent for the owner). Whether she woke. */
@@ -109,15 +120,50 @@ export function quietestHours(times: readonly number[], hours: number): [number,
   return [best, (best + n) % 24];
 }
 
+/** Minutes from going to bed to sleep: sooner the more tired, later the more stirred up (0 to 1). */
+export const latencyMinutes = (w: Weights, energy: number, stirred: number) => w.latency.min + w.latency.energy * energy + w.latency.stirred * stirred;
+
+/**
+ * The night's dreams: a cycle of 90 minutes each, a chance each σ(bias + late·(k / cycles) + rebound·[short sleep before]
+ * + stirred·stirred). Whether there was one, and whether it was in the last cycle (close to waking).
+ */
+export function dreamNight(w: Weights, o: { sleptHours: number; shortBefore: number; stirred: number }, rnd: () => number): { dreamt: boolean; last: boolean } {
+  const n = Math.floor((o.sleptHours * 60) / 90);
+  let dreamt = false;
+  let last = false;
+  for (let k = 1; k <= n; k++) {
+    const p = sigmoid(w.dream.bias + w.dream.late * (k / n) + w.dream.rebound * o.shortBefore + w.dream.stirred * o.stirred);
+    const yes = rnd() < p;
+    dreamt ||= yes;
+    if (k === n) last = yes;
+  }
+  return { dreamt, last };
+}
+
+/** Whether she remembers it: σ(bias + last·[in the last cycle] + woken·[woken by someone]). */
+export const recallChance = (w: Weights, o: { last: boolean; woken: boolean }) => sigmoid(w.recall.bias + (o.last ? w.recall.last : 0) + (o.woken ? w.recall.woken : 0));
+
 /** bedtime: her body clock's bedtime (hour of day, may be fractional); null: the usual one. */
-type Kept = { state: SleepState; sleepStart: number; awakeSince: number; dozeAt: number; bedtime: number | null };
+type Kept = {
+  state: SleepState;
+  sleepStart: number;
+  awakeSince: number;
+  dozeAt: number;
+  bedtime: number | null;
+  /** In bed: when sleep comes, and how stirred up she went to bed (0 to 1). */
+  fallAt?: number;
+  bedLen?: number;
+  stirred?: number;
+  /** Hours she slept the night before (a short one: more dreams). */
+  lastSlept?: number;
+};
 
 export class SleepModule implements NimbiModule {
   readonly id = 'brain.sleep';
   readonly configSection = 'sleep';
   readonly provides = ['sleep'];
   readonly needs = ['persona'];
-  readonly wants = ['memory', 'status', 'voice', 'talk', 'textAsk', 'liveliness', 'presence'];
+  readonly wants = ['memory', 'status', 'voice', 'talk', 'textAsk', 'liveliness', 'presence', 'mood', 'llm'];
   private timer: ReturnType<typeof setInterval> | null = null;
   private readonly now: () => number;
   private readonly random: () => number;
@@ -163,8 +209,8 @@ export class SleepModule implements NimbiModule {
     const set = (state: SleepState, why: string) => {
       st.state = state;
       keep();
-      status()?.set(state === 'asleep' || state === 'dozing' ? 'idle' : 'online');
-      log(`${{ awake: 'awake', asleep: 'asleep', groggy: 'woken, groggy', dozing: 'dozing off' }[state]} (${why})`);
+      status()?.set(state === 'awake' || state === 'groggy' ? 'online' : 'idle');
+      log(`${{ awake: 'awake', bed: 'in bed', asleep: 'asleep', groggy: 'woken, groggy', dozing: 'dozing off' }[state]} (${why})`);
       ctx.bus.emit('brain.sleep', { state, why });
     };
     // ---- her usual hours (the owner's quietest, or the config's), and her body clock's bedtime ----
@@ -202,6 +248,20 @@ export class SleepModule implements NimbiModule {
       const p = plans().find((q) => q.at > st.sleepStart);
       return p && p.at - 15 * 60_000 < rested ? Math.max(st.sleepStart + HOUR, p.at - 15 * 60_000) : rested;
     };
+    /** How stirred up she is (0 to 1): her mood away from its baseline. */
+    const stirred = () => {
+      if (!ctx.services.has('mood')) return 0;
+      return Math.min(1, Math.abs(ctx.services.get('mood').value - persona.mood.base) / 0.3);
+    };
+    /** Going to bed: in bed first, asleep when sleep comes. */
+    const goToBed = (why: string) => {
+      const s0 = stirred();
+      const min = latencyMinutes(w, energy(), s0) * (0.7 + rnd() * 0.6);
+      st.fallAt = now() + min * 60_000;
+      st.bedLen = min * 60_000;
+      st.stirred = s0;
+      set('bed', `${why}; asleep in about ${Math.round(min)} min (energy ${Math.round(energy() * 100)}%, stirred ${Math.round(s0 * 100)}%)`);
+    };
     const fallAsleep = (why: string, state: 'asleep' | 'dozing' = 'asleep') => {
       st.sleepStart = now();
       // her body clock moves towards when she actually fell asleep (late nights shift it)
@@ -209,13 +269,49 @@ export class SleepModule implements NimbiModule {
       st.bedtime = shiftBedtime(w, before, hourOf(now()));
       set(state, `${why}; her bedtime ${fmt(before)} -> ${fmt(st.bedtime)}`);
     };
+    // ---- dreams ----
+    /** The dream she remembers (told with the first reply; forgotten after an hour). */
+    let dream: { text: string; at: number } | null = null;
+    const dreamOf = async (sleptHours: number, woken: boolean) => {
+      const night = dreamNight(w, { sleptHours, shortBefore: (st.lastSlept ?? cfg.hours) < cfg.hours - 2 ? 1 : 0, stirred: st.stirred ?? 0 }, rnd);
+      if (!night.dreamt) return log('  no dream she remembers');
+      const p = recallChance(w, { last: night.last, woken });
+      if (rnd() >= p) return log(`  she dreamt, but does not remember it (${Math.round(p * 100)}%)`);
+      const prompt = persona.texts.dream;
+      const store = memory()?.store;
+      if (!prompt || !ctx.services.has('llm')) return;
+      // the last days' events, and one from about a week ago (dreams pick those up too)
+      const t = now();
+      const evs = store?.events({ limit: 60 }) ?? [];
+      const recent = evs.filter((e) => t - e.occurred_at < 3 * 24 * HOUR).slice(0, 4);
+      const lag = evs.find((e) => t - e.occurred_at > 5 * 24 * HOUR && t - e.occurred_at < 8 * 24 * HOUR);
+      const lines = [...recent, ...(lag ? [lag] : [])].map((e) => `- ${e.topic}: ${e.summary}${e.feeling ? `（${e.feeling}）` : ''}`).join('\n');
+      try {
+        let out = '';
+        for await (const c of ctx.services.get('llm').forRole('dialogue').stream({
+          system: [{ text: `${prompt}\n\n${personaTraits(persona, settings)}`, stable: true }],
+          messages: [{ role: 'user', text: lines || '-' }],
+          maxOutputTokens: 200,
+        }))
+          out += c;
+        const text = out.replace(/\s+/g, ' ').trim().slice(0, 200);
+        if (!text) return;
+        dream = { text, at: now() };
+        log(`  she remembers a dream (${Math.round(p * 100)}%): "${text}"`);
+      } catch (e) {
+        log(`  could not make the dream: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    };
     const wake = (why: string) => {
       const slept = (now() - st.sleepStart) / HOUR;
       st.awakeSince = now();
       // and back towards her usual hours, a little each day
       st.bedtime = settleBedtime(w, bedtime(), usualWindow()[0]);
       wokeNote = w.wokeNote ? fill(w.wokeNote, { hours: Math.max(1, Math.round(slept)) }) : '';
-      set('awake', why);
+      const dreaming = dreamOf(slept, false);
+      st.lastSlept = slept;
+      // the dream first (it goes with her first reply), then awake
+      void dreaming.finally(() => set('awake', why));
     };
 
     // ---- each minute ----
@@ -231,7 +327,9 @@ export class SleepModule implements NimbiModule {
         const night = d >= 0 && d < cfg.hours;
         if (e < w.exhaustedAt && !planSoon) return fallAsleep(`worn out${inCall() ? ' in a call' : ''} (energy ${Math.round(e * 100)}%)`, inCall() ? 'dozing' : 'asleep');
         // her night, and nobody has talked with her for a while (not in a call): she goes to bed by herself
-        if (night && !planSoon && !inCall() && t - lastTalkAt >= cfg.idleMinutes * 60_000) return fallAsleep(`her night (bedtime ${fmt(bedtime())}), nobody around`);
+        if (night && !planSoon && !inCall() && t - lastTalkAt >= cfg.idleMinutes * 60_000) return goToBed(`her night (bedtime ${fmt(bedtime())}), nobody around`);
+      } else if (st.state === 'bed') {
+        if (t >= (st.fallAt ?? t)) fallAsleep('sleep came');
       } else if (st.state === 'groggy') {
         if (t >= st.dozeAt) set(inCall() ? 'dozing' : 'asleep', 'dozed off again after being woken');
       } else {
@@ -259,7 +357,7 @@ export class SleepModule implements NimbiModule {
     // ---- being called while asleep ----
     const calls = new Map<string, number[]>();
     const called = (personId?: string, why = 'called'): boolean => {
-      if (st.state === 'awake' || st.state === 'groggy') return true;
+      if (st.state === 'awake' || st.state === 'groggy' || st.state === 'bed') return true;
       const key = personId ?? '';
       const t = now();
       const times = [...(calls.get(key) ?? []).filter((x) => t - x < 10 * 60_000), t];
@@ -273,6 +371,8 @@ export class SleepModule implements NimbiModule {
       const [lo, hi] = w.dozeMinutes;
       st.dozeAt = t + (lo + rnd() * (hi - lo)) * 60_000;
       wokeNote = '';
+      // woken in the night: a dream is fresh
+      void dreamOf((t - st.sleepStart) / HOUR, true);
       set('groggy', `${why}; dozes off again in about ${Math.round((st.dozeAt - t) / 60_000)} min`);
       return true;
     };
@@ -284,7 +384,13 @@ export class SleepModule implements NimbiModule {
         n += wokeNote;
         wokeNote = '';
       }
-      if (st.state === 'groggy') n += w.groggyNote;
+      // the dream she remembers: once, within the hour after waking (in her words if she tells it; it is a dream)
+      if (dream) {
+        if (now() - dream.at < HOUR) n += fill(st.state === 'groggy' ? w.dreamFoggyNote || w.dreamNote : w.dreamNote, { dream: dream.text });
+        dream = null;
+      }
+      if (st.state === 'bed') n += w.inBedNote;
+      else if (st.state === 'groggy') n += w.groggyNote;
       else {
         const e = energy();
         if (e < w.sleepyAt) n += w.sleepyNote;
@@ -315,7 +421,7 @@ export class SleepModule implements NimbiModule {
       if (e.act !== 'sleep' || st.state !== 'awake') return;
       const go = () => {
         if (inCall() && ctx.services.has('presence')) ctx.services.get('presence').leave('she went to bed');
-        fallAsleep('she said good night and went to bed');
+        goToBed('she said good night and went to bed');
       };
       if (e.via === 'voice') setTimeout(go, 1500).unref?.();
       else go();
@@ -328,12 +434,26 @@ export class SleepModule implements NimbiModule {
       get asleep() {
         return st.state === 'asleep' || st.state === 'dozing';
       },
+      get away() {
+        return st.state === 'bed' || st.state === 'asleep' || st.state === 'dozing';
+      },
+      bedReply: () => {
+        if (st.state !== 'bed') return true;
+        const t = now();
+        const left = Math.max(0, (st.fallAt ?? t) - t);
+        // likelier at first, less as sleep comes (down to a tenth); answering keeps her up a few more minutes
+        const p = w.bedReply * Math.max(0.1, Math.min(1, left / Math.max(60_000, st.bedLen ?? left)));
+        const yes = rnd() < p;
+        log(`  a message while she is in bed (sleep in ${Math.round(left / 60_000)} min -> ${Math.round(p * 100)}%): ${yes ? 'answers it, sleepily' : 'lets it wait'}`);
+        if (yes) st.fallAt = (st.fallAt ?? t) + 3 * 60_000;
+        return yes;
+      },
       energy,
       called,
     });
     // at start: the mark as she is; and a sleep that should have ended while stopped ends now
     ctx.bus.on('kernel.started', () => {
-      status()?.set(st.state === 'asleep' || st.state === 'dozing' ? 'idle' : 'online');
+      status()?.set(st.state === 'awake' || st.state === 'groggy' ? 'online' : 'idle');
       check();
     });
     this.timer = setInterval(check, 60_000);
@@ -342,10 +462,11 @@ export class SleepModule implements NimbiModule {
     ctx.commands.register({
       name: 'sleep',
       summary: 'show or change her sleep (sleep now, wake, or show energy and hours)',
-      usage: 'sleep [now | wake]',
+      usage: 'sleep [now | bed | wake]',
       permission: 'control',
       run: ({ args, out }) => {
         if (args[0] === 'now') fallAsleep('the sleep command');
+        else if (args[0] === 'bed') goToBed('the sleep command');
         else if (args[0] === 'wake') wake('the sleep command');
         const u = usualWindow();
         out(`${st.state}; energy ${Math.round(energy() * 100)}% (awake ${((now() - st.awakeSince) / HOUR).toFixed(1)} h); her bedtime now ${fmt(bedtime())} (usually ${u[0]}:00), ${cfg.hours} h${st.state === 'asleep' || st.state === 'dozing' ? `; wakes at ${new Date(wakeAt()).toLocaleTimeString()}` : ''}`);

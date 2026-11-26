@@ -101,7 +101,7 @@ export class DropInModule implements NimbiModule {
     const sleep = () => (ctx.services.has('sleep') ? ctx.services.get('sleep') : null);
     const check = async () => {
       const v = voice();
-      if (!v || v.channelId !== null || sleep()?.asleep) {
+      if (!v || v.channelId !== null || sleep()?.away) {
         pending = null;
         return;
       }

@@ -197,6 +197,20 @@ export const personaSchema = z
         shift: z.object({ rate: z.number().min(0).max(1).default(0.6), max: z.number().nonnegative().default(2), back: z.number().nonnegative().default(1) }).strict().default({}),
         /** Near her bedtime or very sleepy: she may go to bed (sleep at the end of the header). */
         bedNote: z.string().default(''),
+        /** Minutes from going to bed to sleep: min + energy·E + stirred·(how far her mood is from its baseline, 0 to 1). */
+        latency: z.object({ min: z.number().nonnegative().default(5), energy: z.number().nonnegative().default(25), stirred: z.number().nonnegative().default(20) }).strict().default({}),
+        /** In bed, the chance she answers a message at first (falling to a tenth of it as sleep comes). */
+        bedReply: z.number().min(0).max(1).default(0.6),
+        /** With a reply from bed. */
+        inBedNote: z.string().default(''),
+        /** Dreams: each 90-minute cycle σ(bias + late·(cycle / cycles) + rebound·[short sleep the night before] + stirred·stirred). */
+        dream: z.object({ bias: z.number().default(-2), late: z.number().default(2.5), rebound: z.number().default(1), stirred: z.number().default(1) }).strict().default({}),
+        /** Remembering it: σ(bias + last·[in the last cycle] + woken·[woken by someone]). */
+        recall: z.object({ bias: z.number().default(-1.5), last: z.number().default(2), woken: z.number().default(1.5) }).strict().default({}),
+        /** With the first reply after waking from a dream she remembers: {dream}. */
+        dreamNote: z.string().default(''),
+        /** The same while groggy (dream and waking blur). */
+        dreamFoggyNote: z.string().default(''),
         /** Below these: she is told she is tired / very sleepy; below exhausted she dozes off even in a call. */
         tiredAt: z.number().min(0).max(1).default(0.5),
         sleepyAt: z.number().min(0).max(1).default(0.25),

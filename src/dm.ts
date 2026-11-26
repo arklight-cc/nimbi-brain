@@ -220,7 +220,7 @@ export class DmModule implements NimbiModule {
     const check = async (asked = false): Promise<string> => {
       const tryOnly = asked || !text;
       if (checking) return 'already checking';
-      if (ctx.services.has('sleep') && ctx.services.get('sleep').asleep) return 'she is asleep';
+      if (ctx.services.has('sleep') && ctx.services.get('sleep').away) return 'she is in bed or asleep';
       checking = true;
       try {
         const at = now();

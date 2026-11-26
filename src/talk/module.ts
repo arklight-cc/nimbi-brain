@@ -423,7 +423,7 @@ export class TalkModule implements NimbiModule {
         return talker.busy;
       },
       hear: (text) => talker.hear(text),
-      speakUp: (kind) => !sleep()?.asleep && talker.speakUp(kind),
+      speakUp: (kind) => !sleep()?.away && talker.speakUp(kind),
       interrupt,
       forget: () => talker.forget(),
       addContext: (s) => {

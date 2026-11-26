@@ -52,7 +52,7 @@ describe('sleeping', () => {
     vi.useRealTimers();
   });
 
-  function setup(o: { stage?: number; plans?: Plan[]; random?: number } = {}) {
+  function setup(o: { stage?: number; plans?: Plan[]; random?: number; llm?: string } = {}) {
     const s = { status: [] as string[], states: [] as string[], writes: [] as string[], channel: null as string | null };
     const contexts: ContextSource[] = [];
     const k = new Kernel({ config: { persona: { dir: join(fixtures, 'persona-ja'), langDir: join(fixtures, 'lang-ja') }, sleep: { window: [2, 10] } }, dataRoot: mkdtempSync(join(tmpdir(), 'sleep-')) });
@@ -61,8 +61,9 @@ describe('sleeping', () => {
       new SleepModule({ random: () => o.random ?? 0.5 }),
       provider('status', { current: 'online', set: (x: string) => s.status.push(x) }),
       provider('voice', { get channelId() { return s.channel; }, ownerChannel: () => null }),
-      provider('memory', { settings: { ownerId: 'owner' }, log: null, plans: (who?: string) => (o.plans ?? []).filter((p) => !who || p.with === who), stageIndex: () => o.stage ?? 0, names: () => ({}) }),
+      provider('memory', { settings: { ownerId: 'owner' }, log: null, store: { events: () => [] }, plans: (who?: string) => (o.plans ?? []).filter((p) => !who || p.with === who), stageIndex: () => o.stage ?? 0, names: () => ({}) }),
       provider('talk', { addContext: (c: ContextSource) => contexts.push(c), addProactiveContext: () => {} }),
+      ...(o.llm ? [provider('llm', { forRole: () => ({ async *stream() { yield o.llm!; } }) })] : []),
       provider('textAsk', { write: async (_p: unknown, _v: unknown, note: string) => (s.writes.push(note), true) }),
     );
     k.bus.on('brain.sleep', ({ state }) => void s.states.push(state));
@@ -75,28 +76,48 @@ describe('sleeping', () => {
     p.k.bus.emit('kernel.started', {});
     await vi.advanceTimersByTimeAsync(3 * HOUR + 59 * 60_000); // 1:59
     expect(p.sleep().state).toBe('awake');
-    await vi.advanceTimersByTimeAsync(2 * 60_000); // 2:01
-    expect(p.sleep().asleep).toBe(true);
+    await vi.advanceTimersByTimeAsync(2 * 60_000); // 2:01: in bed (a moon), not asleep yet
+    expect(p.sleep().state).toBe('bed');
+    expect(p.sleep().away).toBe(true);
     expect(p.s.status.at(-1)).toBe('idle');
+    // full of energy and calm: 5 + 25 min (the dice in the middle) before sleep comes
+    await vi.advanceTimersByTimeAsync(28 * 60_000);
+    expect(p.sleep().state).toBe('bed');
+    await vi.advanceTimersByTimeAsync(2 * 60_000);
+    expect(p.sleep().asleep).toBe(true);
     await vi.advanceTimersByTimeAsync(8 * HOUR);
     expect(p.sleep().state).toBe('awake');
     expect(p.s.status.at(-1)).toBe('online');
     expect((await p.contexts[0]!('x'))?.note).toBe('8時間寝た。');
     expect((await p.contexts[0]!('x'))?.note).toBeUndefined(); // only once
-    expect(p.s.states).toEqual(['asleep', 'awake']);
+    expect(p.s.states).toEqual(['bed', 'asleep', 'awake']);
+    await p.k.stop();
+  });
+
+  it('in bed: she may still answer a message, likelier at first; it keeps her up a little', async () => {
+    const p = setup({ random: 0.3 });
+    await p.k.start();
+    await vi.advanceTimersByTimeAsync(4 * HOUR + 60_000); // 2:01, in bed; sleep in 5 + 25·(0.7 + 0.3·0.6) = 27 min
+    expect(p.sleep().state).toBe('bed');
+    expect(p.sleep().bedReply()).toBe(true); // 60% at first > 0.3
+    await vi.advanceTimersByTimeAsync(25 * 60_000); // close to sleep: about a fifth
+    expect(p.sleep().bedReply()).toBe(false);
+    expect((await p.contexts[0]!('x'))?.note).toContain('布団。');
     await p.k.stop();
   });
 
   it('called while asleep: a stranger rarely wakes her; someone close calling again and again does, and she dozes off in about an hour', async () => {
     const far = setup({ stage: 0 });
     await far.k.start();
-    await vi.advanceTimersByTimeAsync(4 * HOUR + 60_000);
+    await vi.advanceTimersByTimeAsync(4 * HOUR + 32 * 60_000); // in bed at 2:00, asleep at 2:30
+    expect(far.sleep().asleep).toBe(true);
     for (let i = 0; i < 3; i++) expect(far.sleep().called('u2')).toBe(false); // 5%, 12%, 20% < 0.5
     await far.k.stop();
 
     const close = setup({ stage: 3 });
     await close.k.start();
-    await vi.advanceTimersByTimeAsync(21 * 60_000); // 2:22 (the far one moved the clock): her night, nobody for 20 min
+    // 2:32 (the far one moved the clock): nobody for 20 min -> in bed at 2:52, asleep about 30 min later
+    await vi.advanceTimersByTimeAsync(52 * 60_000);
     expect(close.sleep().asleep).toBe(true);
     expect(close.sleep().called()).toBe(false); // 35%
     expect(close.sleep().called()).toBe(true); // 55%
@@ -118,8 +139,8 @@ describe('sleeping', () => {
     // up for the promise's first hour, then asleep
     await vi.advanceTimersByTimeAsync(58 * 60_000); // 3:29
     expect(p.sleep().state).toBe('awake');
-    await vi.advanceTimersByTimeAsync(2 * 60_000); // 3:31
-    expect(p.sleep().asleep).toBe(true);
+    await vi.advanceTimersByTimeAsync(2 * 60_000); // 3:31: to bed
+    expect(p.sleep().state).toBe('bed');
     await p.k.stop();
   });
 
@@ -144,11 +165,25 @@ describe('sleeping', () => {
     p.k.bus.emit('brain.heard', { kind: 'turn', text: 'まだ起きてる？', durationMs: 0, duringSpeech: false, laughed: false, via: 'text' });
     expect((await p.contexts[0]!('x'))?.note).toContain('寝る時間。');
     p.k.bus.emit('brain.said', { said: 'もう寝るね、おやすみ', proactive: false, act: 'sleep', via: 'text' });
+    expect(p.sleep().state).toBe('bed');
+    await vi.advanceTimersByTimeAsync(31 * 60_000);
     expect(p.sleep().asleep).toBe(true);
-    // asleep at 1:10 instead of 2: her bedtime moves 60% of the way, to 1:30
+    // asleep at 1:40 instead of 2: her bedtime moves 60% of the way, to 1:48
     const out: string[] = [];
     await p.k.commands.exec('sleep', { permissions: new Set(['control'] as const) }, { out: (l) => out.push(l), err: () => {} });
-    expect(out[0]).toContain('her bedtime now 1:30 (usually 2:00)');
+    expect(out[0]).toContain('her bedtime now 1:48 (usually 2:00)');
+    await p.k.stop();
+  });
+
+  it('woken from a dream she remembers it, and the first reply is told (as a dream, blurred while groggy)', async () => {
+    const p = setup({ stage: 3, random: 0.3, llm: '夢の中で、ペンギンと数学の宿題をしていた。' });
+    await p.k.start();
+    await vi.advanceTimersByTimeAsync(8 * HOUR); // 6:00, asleep since about 2:30: two cycles, the last a dream
+    expect(p.sleep().asleep).toBe(true);
+    expect(p.sleep().called()).toBe(true); // close: 35% > 0.3
+    await vi.advanceTimersByTimeAsync(0);
+    expect((await p.contexts[0]!('x'))?.note).toBe('寝ぼけ夢: 夢の中で、ペンギンと数学の宿題をしていた。寝ぼけ。');
+    expect(p.logs().some((l) => l.includes('she remembers a dream'))).toBe(true);
     await p.k.stop();
   });
 });

@@ -93,6 +93,9 @@ waitBase = 1.6
 
 [sleep]
 bedNote = "寝る時間。"
+inBedNote = "布団。"
+dreamNote = "夢: {dream}"
+dreamFoggyNote = "寝ぼけ夢: {dream}"
 tiredNote = "疲れた。"
 sleepyNote = "眠い。"
 wokeNote = "{hours}時間寝た。"

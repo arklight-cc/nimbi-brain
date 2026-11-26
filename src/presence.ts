@@ -409,7 +409,7 @@ export class PresenceModule implements NimbiModule {
       joinOwner: async (why, o = {}) => {
         // asleep: being called may wake her (2026-11-26)
         const sl = ctx.services.has('sleep') ? ctx.services.get('sleep') : null;
-        if (sl?.asleep && !sl.called(undefined, why)) {
+        if (sl?.state === 'bed' ? !sl.bedReply() : sl?.asleep && !sl.called(undefined, why)) {
           log(`not joining (${why}): she is asleep`);
           return false;
         }

@@ -389,9 +389,11 @@ export class TextTalkModule implements NimbiModule {
     const answer = async (said: string, at: Place, from: TextAuthor, extra = '') => {
       // asleep (2026-11-26): each message is a call that may wake her; else it waits until she wakes
       const sl = ctx.services.has('sleep') ? ctx.services.get('sleep') : null;
-      if (sl?.asleep && !sl.called(from.owner ? undefined : from.id, `a message from ${from.owner ? 'the owner' : from.name}`)) {
+      // in bed: she may answer, sleepily (the note comes from sleep); else it waits too
+      const waits = sl?.state === 'bed' ? !sl.bedReply() : !!sl?.asleep && !sl.called(from.owner ? undefined : from.id, `a message from ${from.owner ? 'the owner' : from.name}`);
+      if (waits) {
         slept.push({ said, at, from });
-        return void log(`${from.owner ? 'owner' : from.name} (${label(at.place)}) "${said}" (she is asleep; read when she wakes)`);
+        return void log(`${from.owner ? 'owner' : from.name} (${label(at.place)}) "${said}" (she is ${sl?.state === 'bed' ? 'in bed' : 'asleep'}; read when she wakes)`);
       }
       if (from.owner && ownerInCall()) return talk.chat(said);
       const c = convFor(at.place, from);
@@ -545,7 +547,7 @@ export class TextTalkModule implements NimbiModule {
     // ---- asking whether she may join someone's call (2026-11-26, the owner) ----
     /** A message she writes herself, to someone, with a note on why. Resolves whether it was sent. */
     const writeTo = async (person: TextAuthor, via: TextPlace, why: string, proactive: Proactive, what: string): Promise<boolean> => {
-      if (ctx.services.has('sleep') && ctx.services.get('sleep').asleep) return false;
+      if (ctx.services.has('sleep') && ctx.services.get('sleep').away) return false;
       const c = person.owner ? main : convFor(via.kind === 'dm' ? { kind: 'dm', userId: person.id } : via, person);
       if (c.state.ac) return false; // a reply is being made there
       const ac = new AbortController();
