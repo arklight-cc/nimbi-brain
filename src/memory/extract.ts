@@ -64,6 +64,8 @@ export type Extraction = {
   closed: string[];
   /** Parts not remembered, and why (greetings only, ...). For checking. */
   skipped: { turnFrom: number; turnTo: number; reason: string }[];
+  /** Promises to talk or do something at a time (2026-11-26): what, in how many days, at what time ("HH:MM" or ""). */
+  plans?: { what: string; inDays: number | null; time: string; turn: number }[];
 };
 
 const str = { type: 'string' } as const;
@@ -71,7 +73,7 @@ const int = { type: 'integer' } as const;
 export const EXTRACTION_SCHEMA = {
   type: 'object',
   additionalProperties: false,
-  required: ['events', 'facts', 'characterFacts', 'closed', 'skipped'],
+  required: ['events', 'facts', 'characterFacts', 'closed', 'skipped', 'plans'],
   properties: {
     events: {
       type: 'array',
@@ -127,6 +129,15 @@ export const EXTRACTION_SCHEMA = {
       },
     },
     closed: { type: 'array', items: str },
+    plans: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['what', 'inDays', 'time', 'turn'],
+        properties: { what: str, inDays: { type: ['integer', 'null'] }, time: str, turn: int },
+      },
+    },
     skipped: {
       type: 'array',
       items: {
@@ -451,13 +462,16 @@ export function sanitize(
     .map((k) => ({ turnFrom: clampId(k.turnFrom), turnTo: clampId(k.turnTo), reason: s(k.reason, 100) }))
     .filter((k) => k.reason);
   skipped.push(...codeSkipped);
+  const plans = arr(r.plans)
+    .map((k) => ({ what: s(k.what, 120), inDays: typeof k.inDays === 'number' && k.inDays >= 0 && k.inDays <= 60 ? Math.round(k.inDays) : null, time: /^\d{1,2}:\d{2}$/.test(String(k.time ?? '')) ? String(k.time) : '', turn: clampId(k.turn) }))
+    .filter((k) => k.what && (k.inDays !== null || k.time));
   // what a fact the owner stated came from is an event too (a real model gave the fact and no event): asked again once
   for (const f of facts) {
     if (f.basis !== 'explicit') continue;
     const covered = events.some((e) => e.turnFrom <= f.turn && f.turn <= e.turnTo);
     if (!covered) violations.push(fill(x.factUncovered, { key: f.key, turn: f.turn }));
   }
-  return { value: { events, facts, characterFacts, closed, skipped }, dropped, violations };
+  return { value: { events, facts, characterFacts, closed, skipped, plans }, dropped, violations };
 }
 
 /** How much one call reads (characters), cut between lines. */
@@ -497,13 +511,32 @@ export type ExtractReport = {
   retried: boolean;
   /** The model's raw output (the last one; for checking). */
   raw?: unknown;
+  /** Promises made (when, with whom, what). */
+  plans: Plan[];
 };
+
+/** A promise: what, with whom (their id), and when (ms; at: the day only when time was not said). */
+export type Plan = { what: string; with: string; at: number; dayOnly: boolean; madeAt: number };
+
+/** When a promise is: the day it was made plus inDays, at the time said (no time: noon of that day, dayOnly). */
+export function planTime(madeAt: number, inDays: number | null, time: string): { at: number; dayOnly: boolean } {
+  const d = new Date(madeAt);
+  d.setDate(d.getDate() + (inDays ?? 0));
+  const m = time.match(/^(\d{1,2}):(\d{2})$/);
+  if (m) d.setHours(Number(m[1]), Number(m[2]), 0, 0);
+  else d.setHours(12, 0, 0, 0);
+  // a time today that has passed already means tomorrow ("at 10" said at 23:00)
+  if (m && inDays === null && d.getTime() < madeAt) d.setDate(d.getDate() + 1);
+  return { at: d.getTime(), dayOnly: !m };
+}
 
 export type ExtractOptions = {
   /** Her character (personaTraits): with it, her feeling about each event is written too. */
   character?: string;
   /** People other than the owner; their lines are given under their names. */
   names?: SpeakerNames;
+  /** The owner's id (a promise made in her own line, or an unmarked one, is with them). */
+  ownerId?: string;
 };
 
 /** Extracts one run of lines, without saving. Broken summary rules: asked again once, saying what was broken. */
@@ -560,7 +593,7 @@ export async function extractSession(
 ): Promise<ExtractReport | null> {
   const pending = log.turnsAfter(sessionId, store.progress(sessionId));
   if (pending.length === 0) return null;
-  const report: ExtractReport = { sessionId, turns: pending.length, events: [], facts: [], closed: [], skipped: [], dropped: [], violations: [], retried: false };
+  const report: ExtractReport = { sessionId, turns: pending.length, events: [], facts: [], closed: [], skipped: [], dropped: [], violations: [], retried: false, plans: [] };
   const chunks = chunksByChars(pending, CHUNK_CHARS);
   for (const [ci, chunk] of chunks.entries()) {
     const open = store.events({ openOnly: true, limit: 20 });
@@ -577,6 +610,7 @@ export async function extractSession(
         value.facts = value.facts.filter((f) => f.turn < holdFrom);
         value.characterFacts = value.characterFacts.filter((f) => f.turn < holdFrom);
         value.skipped = value.skipped.filter((k) => k.turnFrom < holdFrom);
+        value.plans = value.plans?.filter((k) => k.turn < holdFrom);
         progressId = Math.max(...chunk.filter((t) => t.id < holdFrom).map((t) => t.id));
       }
     }
@@ -628,6 +662,13 @@ export async function extractSession(
       for (const id of value.closed) {
         if (!opts.dryRun) store.closeOpen(id);
         report.closed.push(id);
+      }
+      // promises: with whom is who said the line (the owner when it was hers or unmarked)
+      for (const k of value.plans ?? []) {
+        const line = chunk.find((t) => t.id === k.turn);
+        const madeAt = at(k.turn);
+        const when = planTime(madeAt, k.inDays, k.time);
+        report.plans.push({ what: k.what, with: (line?.role === 'user' ? line.speaker_id : null) ?? opts.ownerId ?? 'owner', at: when.at, dayOnly: when.dayOnly, madeAt });
       }
       if (!opts.dryRun) store.setProgress(sessionId, progressId);
     };

@@ -128,6 +128,8 @@ export interface TextAskService {
    * in a channel. again: asking once more after no answer. Resolves whether a message was sent.
    */
   askToJoin(person: TextAuthor, call: CallToAsk, via: TextPlace, o?: { again?: boolean }): Promise<boolean>;
+  /** A message she writes herself to someone, with a note on why (a promise's time). Resolves whether one was sent. */
+  write(person: TextAuthor, via: TextPlace, note: string): Promise<boolean>;
 }
 
 declare module '@arklight/nimbi-kernel' {
@@ -359,6 +361,24 @@ export class TextTalkModule implements NimbiModule {
       }
     };
 
+    // ---- messages that came while she slept: read when she wakes, a conversation at a time ----
+    const slept: { said: string; at: Place; from: TextAuthor }[] = [];
+    ctx.bus.on('brain.sleep', ({ state }) => {
+      if (state !== 'awake' && state !== 'groggy') return;
+      const waiting = slept.splice(0);
+      const by = new Map<string, typeof waiting>();
+      for (const m of waiting) {
+        const k = m.at.place.kind === 'dm' ? `dm:${m.from.owner ? '' : m.from.id}` : `ch:${m.at.place.channelId}:${m.from.id}`;
+        by.set(k, [...(by.get(k) ?? []), m]);
+      }
+      const missed = persona.sleep?.missedNote ?? '';
+      for (const ms of by.values()) {
+        const last = ms.at(-1)!;
+        log(`  reading ${ms.length} message(s) from ${last.from.owner ? 'the owner' : last.from.name} that came while she slept`);
+        void answer(ms.map((m) => m.said).join('\n'), last.at, last.from, missed);
+      }
+    });
+
     // ---- invitations and asking to join ----
     let inviteUntil = 0;
     const pr = persona.presence;
@@ -366,7 +386,13 @@ export class TextTalkModule implements NimbiModule {
     const asked = new Map<string, { call: CallToAsk; at: number }>();
 
     // ---- answering ----
-    const answer = async (said: string, at: Place, from: TextAuthor) => {
+    const answer = async (said: string, at: Place, from: TextAuthor, extra = '') => {
+      // asleep (2026-11-26): each message is a call that may wake her; else it waits until she wakes
+      const sl = ctx.services.has('sleep') ? ctx.services.get('sleep') : null;
+      if (sl?.asleep && !sl.called(from.owner ? undefined : from.id, `a message from ${from.owner ? 'the owner' : from.name}`)) {
+        slept.push({ said, at, from });
+        return void log(`${from.owner ? 'owner' : from.name} (${label(at.place)}) "${said}" (she is asleep; read when she wakes)`);
+      }
       if (from.owner && ownerInCall()) return talk.chat(said);
       const c = convFor(at.place, from);
       const where = label(at.place);
@@ -404,7 +430,7 @@ export class TextTalkModule implements NimbiModule {
       const n = repliesTo(from.id) + 1;
       const windDown = !from.owner && rnd() < windDownChance(n, cfg.windDownFrom, cfg.perDay);
       if (windDown) log(`  winding the talk down (reply ${n} of ${cfg.perDay} today)`);
-      const note = `${placeNote(at.place)}${t.oneNote}${at.local ? '' : t.reactionNote}${invited ? callNote : ''}${askNote}${windDown ? t.windDownNote : ''}`;
+      const note = `${extra}${placeNote(at.place)}${t.oneNote}${at.local ? '' : t.reactionNote}${invited ? callNote : ''}${askNote}${windDown ? t.windDownNote : ''}`;
       try {
         // the time to read (the reply is made meanwhile)
         const read = at.local ? Promise.resolve(true) : pause(readMs(rnd), ac.signal);
@@ -497,34 +523,41 @@ export class TextTalkModule implements NimbiModule {
     });
 
     // ---- asking whether she may join someone's call (2026-11-26, the owner) ----
-    const askToJoin: TextAskService['askToJoin'] = async (person, call, via, o = {}) => {
-      if (!pr?.askNote) return false;
+    /** A message she writes herself, to someone, with a note on why. Resolves whether it was sent. */
+    const writeTo = async (person: TextAuthor, via: TextPlace, why: string, proactive: Proactive, what: string): Promise<boolean> => {
+      if (ctx.services.has('sleep') && ctx.services.get('sleep').asleep) return false;
       const c = person.owner ? main : convFor(via.kind === 'dm' ? { kind: 'dm', userId: person.id } : via, person);
       if (c.state.ac) return false; // a reply is being made there
       const ac = new AbortController();
       c.state.ac = ac;
       try {
-        const vars = { name: person.owner ? settings.userName || '' : person.name, place: call.name, usual: call.usual ? pr.usualMark : '' };
-        const note = `${placeNote(via)}${t.oneNote}${fill(o.again ? pr.askAgainNote : pr.askNote, vars)}`;
+        const note = `${placeNote(via)}${t.oneNote}${why}`;
         const context = withNote(await talk.textContext(person.owner ? '' : mark(person.name, '')), note);
-        const r = await replyText(c.dialogue, '', { proactive: 'ask', context, signal: ac.signal });
+        const r = await replyText(c.dialogue, '', { proactive, context, signal: ac.signal });
         if (ac.signal.aborted || !r.text) return false;
         c.dialogue.record({ user: '', assistant: r.text, cut: false, header: r.header }, { assistant: keep(c, r.text, r.header) });
         ctx.bus.emit('brain.said', { said: r.text, proactive: true, move: r.header?.move, mood: r.header?.mood, wait: r.header?.wait, act: r.header?.act, via: 'text' });
-        log(`her (${label(via)}, asking ${person.owner ? 'the owner' : person.name} whether she may join ${call.name}${o.again ? ', again' : ''}) "${r.text}"`);
+        log(`her (${label(via)}, ${what}) "${r.text}"`);
         await text.send(via, r.text, via.kind === 'channel' ? { mention: person.id } : undefined).catch((e: unknown) => log(`cannot send to ${label(via)}: ${e instanceof Error ? e.message : String(e)}`));
-        asked.set(person.owner ? OWNER_KEY : person.id, { call, at: Date.now() });
         // in a channel, what they say there next is for her (no mention needed)
         if (via.kind === 'channel') channelUntil.set(`${via.channelId}:${person.id}`, Date.now() + cfg.channelWindowMinutes * 60_000);
         return true;
       } catch (e) {
-        if (!ac.signal.aborted) log(`could not ask to join in ${label(via)}: ${e instanceof Error ? e.message : String(e)}`);
+        if (!ac.signal.aborted) log(`could not write in ${label(via)}: ${e instanceof Error ? e.message : String(e)}`);
         return false;
       } finally {
         if (c.state.ac === ac) c.state.ac = null;
       }
     };
-    ctx.services.provide('textAsk', { askToJoin });
+    const askToJoin: TextAskService['askToJoin'] = async (person, call, via, o = {}) => {
+      if (!pr?.askNote) return false;
+      const vars = { name: person.owner ? settings.userName || '' : person.name, place: call.name, usual: call.usual ? pr.usualMark : '' };
+      const sent = await writeTo(person, via, fill(o.again ? pr.askAgainNote : pr.askNote, vars), 'ask', `asking ${person.owner ? 'the owner' : person.name} whether she may join ${call.name}${o.again ? ', again' : ''}`);
+      if (sent) asked.set(person.owner ? OWNER_KEY : person.id, { call, at: Date.now() });
+      return sent;
+    };
+    const write: TextAskService['write'] = (person, via, note) => writeTo(person, via, note, 'silence', `to ${person.owner ? 'the owner' : person.name}, on her own`);
+    ctx.services.provide('textAsk', { askToJoin, write });
   }
 
   async stop(): Promise<void> {

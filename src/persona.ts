@@ -177,6 +177,38 @@ export const personaSchema = z
       })
       .strict()
       .optional(),
+    /**
+     * Sleep and energy (sleep.ts, 2026-11-26, the owner). Energy stays near full for a while after she wakes, then
+     * falls at a fair speed: E = 1 / (1 + e^((hours awake - fullHours) / softHours)). Asleep, she answers nothing;
+     * called while asleep, she wakes with chance σ(bias + closeness·stage + calls·(times called in 10 minutes - 1)),
+     * groggy, and dozes off again after dozeMinutes. The notes go with replies (how she takes it is hers).
+     */
+    sleep: z
+      .object({
+        fullHours: z.number().positive().default(14),
+        softHours: z.number().positive().default(1.5),
+        /** Below these: she is told she is tired / very sleepy; below exhausted she dozes off even in a call. */
+        tiredAt: z.number().min(0).max(1).default(0.5),
+        sleepyAt: z.number().min(0).max(1).default(0.25),
+        exhaustedAt: z.number().min(0).max(1).default(0.08),
+        wake: z.object({ bias: z.number().default(-3), closeness: z.number().default(0.8), calls: z.number().default(0.8) }).strict().default({}),
+        dozeMinutes: z.tuple([z.number().positive(), z.number().positive()]).default([45, 75]),
+        tiredNote: z.string().default(''),
+        sleepyNote: z.string().default(''),
+        /** With the first reply after waking: {hours} slept. */
+        wokeNote: z.string().default(''),
+        /** While woken and groggy. */
+        groggyNote: z.string().default(''),
+        /** With messages that came while she slept. */
+        missedNote: z.string().default(''),
+        /** Promises with the person she talks to: {plans}; each {when} {what}. */
+        plansNote: z.string().default(''),
+        planLine: z.string().default('{when} {what}'),
+        /** The time of a promise came: {what}. */
+        planNow: z.string().default(''),
+      })
+      .strict()
+      .optional(),
     /** Joining and leaving calls. Needed by presence. */
     presence: z
       .object({

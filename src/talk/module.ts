@@ -295,9 +295,23 @@ export class TalkModule implements NimbiModule {
       return true;
     };
 
+    // asleep (dozing in a call; 2026-11-26): what she hears may wake her; else she answers nothing
+    const sleep = () => (ctx.services.has('sleep') ? ctx.services.get('sleep') : null);
+    const sleeping = (who?: { id: string; name: string }, h?: { voicedMs: number }) => {
+      const sl = sleep();
+      if (!sl?.asleep) return false;
+      // only something said counts as calling her (not a cough or a breath)
+      if (h && h.voicedMs >= b.minSpeechMs && sl.called(who?.id, `${who ? who.name : 'the owner'} talking to her`)) return false;
+      return true;
+    };
     bus.on('hear.end', async (h) => {
       const u = ended.get(h.id) ?? { duringSpeech: false, endWall: 0, early: null };
       ended.delete(h.id);
+      if (sleeping(undefined, h)) {
+        if (u.early) talker.cancelPrepared();
+        done('dropped', '', h.durationMs, false, false);
+        return;
+      }
       const quick = h.quick;
       const tooShort = h.voicedMs < b.minSpeechMs;
       const loudEnough = h.peakDb >= b.keepShortAboveDb;
@@ -368,6 +382,7 @@ export class TalkModule implements NimbiModule {
     // talk not meant for her); while she or the owner is talking it only goes into the conversation.
     // Their backchannels and short sounds pass. They cannot stop her (only the owner's voice can, for now).
     bus.on('hear.other', (h) => {
+      if (sleeping({ id: h.userId, name: h.name }, h.text.trim() ? h : undefined)) return;
       const text = h.text.trim();
       const kind = text ? judge.classify(text, h.durationMs) : 'noise';
       if (kind !== 'turn') reactToSound(h.tags?.event, { id: h.userId, name: h.name });
@@ -397,7 +412,7 @@ export class TalkModule implements NimbiModule {
         return talker.busy;
       },
       hear: (text) => talker.hear(text),
-      speakUp: (kind) => talker.speakUp(kind),
+      speakUp: (kind) => !sleep()?.asleep && talker.speakUp(kind),
       interrupt,
       forget: () => talker.forget(),
       addContext: (s) => {

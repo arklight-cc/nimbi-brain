@@ -91,6 +91,16 @@ topics = true
 [initiative.chance]
 waitBase = 1.6
 
+[sleep]
+tiredNote = "疲れた。"
+sleepyNote = "眠い。"
+wokeNote = "{hours}時間寝た。"
+groggyNote = "寝ぼけ。"
+missedNote = "寝てた間の。"
+plansNote = "約束: {plans}。"
+planLine = "{when}に{what}"
+planNow = "約束（{what}）。"
+
 [presence]
 byeNote = "お別れなら bye と書く。"
 holdNote = "お別れなら引き止める。"

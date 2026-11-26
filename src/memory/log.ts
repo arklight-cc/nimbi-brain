@@ -256,6 +256,15 @@ export class ConversationLog {
     return r?.t ?? null;
   }
 
+  /** When that person said something since a time (ms, oldest first). orUnknown: lines without a speaker id count (the owner). */
+  spokeTimes(speakerId: string, since: number, orUnknown = false): number[] {
+    return (
+      this.db
+        .prepare(`SELECT started_at AS t FROM turns WHERE role = 'user' AND started_at >= ? AND (speaker_id = ? ${orUnknown ? 'OR speaker_id IS NULL' : ''}) ORDER BY started_at`)
+        .all(since, speakerId) as { t: number }[]
+    ).map((r) => r.t);
+  }
+
   /** How many times that person said something since a time (anywhere). */
   spokeSince(speakerId: string, since: number): number {
     const r = this.db.prepare(`SELECT COUNT(*) AS n FROM turns WHERE role = 'user' AND started_at >= ? AND speaker_id = ?`).get(since, speakerId) as { n: number } | undefined;

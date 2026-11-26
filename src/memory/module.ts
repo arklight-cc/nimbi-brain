@@ -4,7 +4,7 @@
  * made from that log in the background: extraction, then vectors and organizing. Both databases have the old bot's
  * tables, so its files open as they are. What goes with a reply is the recall module's (recallModule.ts).
  */
-import { rmSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseSection, z, type EmbedService, type ModuleContext, type NimbiModule } from '@arklight/nimbi-kernel';
 import { speakers } from '../dialogue/dialogue.ts';
@@ -14,7 +14,7 @@ import { Backups } from './backup.ts';
 import { exportCounts, readExport, type MemoryExport } from './exchange.ts';
 import { registerMemoryCommands } from './commands.ts';
 import { buildDiary, diaryBlock } from './diary.ts';
-import { extractPending, memoryWords, type ExtractReport, type MemoryWords } from './extract.ts';
+import { extractPending, memoryWords, type ExtractReport, type MemoryWords, type Plan } from './extract.ts';
 import { ConversationLog, type AssistantTurn, type UserTurn } from './log.ts';
 import { organizeMemories } from './organize.ts';
 import { midTermEvents, midTermOverflow, topicNotebook } from './recall.ts';
@@ -99,6 +99,10 @@ export interface MemoryService {
   namePlace(place: string, name: string): void;
   /** Topic candidates not offered yet in this run (empty when none). */
   topics(): string;
+  /** Promises not past (or only just: within two hours), soonest first; with someone, only theirs. */
+  plans(withId?: string): Plan[];
+  /** Keeps a promise (by hand, the plan command, or from extraction). */
+  addPlan(p: Plan): void;
 }
 
 declare module '@arklight/nimbi-kernel' {
@@ -243,6 +247,30 @@ export class MemoryModule implements NimbiModule {
     /** Topic candidates already offered (not offered again). */
     const usedTopics = new Set<string>();
 
+    // promises (2026-11-26): a file next to the databases; past ones are dropped after two days
+    const plansPath = join(ctx.dataDir, 'plans.json');
+    let planList: Plan[] = [];
+    try {
+      if (existsSync(plansPath)) planList = JSON.parse(readFileSync(plansPath, 'utf8')) as Plan[];
+    } catch {
+      planList = [];
+    }
+    const savePlans = () => {
+      planList = planList.filter((p) => p.at > now() - 2 * 86_400_000).sort((a, b) => a.at - b.at);
+      try {
+        writeFileSync(plansPath, JSON.stringify(planList));
+      } catch (e) {
+        out.warn(`cannot keep the promises: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    };
+    const addPlan = (p: Plan) => {
+      // the same promise said twice (a minute apart, the same what): kept once
+      if (planList.some((q) => q.with === p.with && q.what === p.what && Math.abs(q.at - p.at) < 3_600_000)) return;
+      planList.push(p);
+      savePlans();
+      out.info(`  a promise: "${p.what}" with ${p.with} at ${new Date(p.at).toLocaleString()}${p.dayOnly ? ' (the day only)' : ''}`);
+    };
+
     const self = this;
     const service: MemoryService = {
       get log() {
@@ -319,6 +347,8 @@ export class MemoryModule implements NimbiModule {
         if (t.ids.length) out.info(`  offering topic candidates (${t.ids.length})`);
         return t.text;
       },
+      plans: (withId) => planList.filter((p) => p.at > now() - 2 * 3_600_000 && (withId === undefined || p.with === withId)),
+      addPlan,
     };
     ctx.services.provide('memory', service);
 
@@ -389,8 +419,11 @@ export class MemoryModule implements NimbiModule {
             character: cfg.feelings ? personaTraits(persona, settings) : undefined,
             // lines of people other than the owner go to the extraction model under their names
             names: service.names(),
+            ownerId: cfg.ownerId,
           });
           for (const r of reports) out.info(describeExtract(r));
+          // promises made: kept for sleep and replies (2026-11-26)
+          for (const r of reports) for (const p of r.plans) addPlan(p);
           added = reports.some((r) => r.events.length > 0);
         } catch (e) {
           if (!signal.aborted) out.warn(`could not extract memories (trying again later): ${e instanceof Error ? e.message : String(e)}`);

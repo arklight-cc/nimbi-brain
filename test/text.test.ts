@@ -13,7 +13,7 @@ const DM: TextPlace = { kind: 'dm' };
 const OWNER = { id: 'owner', name: 'あなた', owner: true };
 const CH: TextPlace = { kind: 'channel', channelId: 'ch1', name: 'general' };
 
-function setup(replies: Record<string, string>, o: { score?: string; random?: number; config?: Record<string, unknown>; noText?: boolean } = {}) {
+function setup(replies: Record<string, string>, o: { score?: string; random?: number; config?: Record<string, unknown>; noText?: boolean; sleep?: { asleep: boolean } } = {}) {
   const seen: LlmRequest[] = [];
   const llm = {
     name: 'fake',
@@ -73,6 +73,7 @@ function setup(replies: Record<string, string>, o: { score?: string; random?: nu
       usualPlace: () => s.usual,
       leave: () => {},
     }),
+    ...(o.sleep ? [provider('sleep', { get asleep() { return o.sleep!.asleep; }, state: 'asleep', energy: () => 0, called: () => false })] : []),
   );
   const msg = (text: string, place: TextPlace = DM, mentioned = false, id = 'm1', from = OWNER) => k.bus.emit('text.message', { id, place, text, mentioned, from });
   return { k, s, seen, msg, dialogue, others };
@@ -349,6 +350,24 @@ describe('talking with others', () => {
     await vi.advanceTimersByTimeAsync(20_000);
     expect(t.seen[1]!.messages.at(-1)!.text).toContain('いつものざつだんでいいか聞く。'); // "yes" alone still counts as the invitation
     expect(t.s.joins).toEqual(['called in DM']);
+    await t.k.stop();
+  });
+
+  it('asleep: messages wait, and are read together when she wakes, told she slept', async () => {
+    const sleep = { asleep: true };
+    const t = setup({}, { config: { follow: false }, sleep });
+    await t.k.start();
+    t.msg('起きてる？');
+    t.msg('おーい');
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(t.s.sent).toEqual([]);
+    sleep.asleep = false;
+    t.k.bus.emit('brain.sleep', { state: 'awake', why: 'test' });
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(t.s.sent).toEqual(['DM: ふーん。']);
+    const last = t.seen.at(-1)!.messages.at(-1)!.text;
+    expect(last).toContain('起きてる？\nおーい');
+    expect(last).toContain('寝てた間の。');
     await t.k.stop();
   });
 

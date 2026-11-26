@@ -98,9 +98,10 @@ export class DropInModule implements NimbiModule {
     const describe = (o: ReturnType<typeof weigh>) =>
       `closeness ${o.stage}, ${o.hours === null ? 'never talked' : `talked ${o.hours.toFixed(1)} h ago`}, ${o.chat} lines in the last hour${o.night ? ', night' : ''}, turned down ${turnedDown().toFixed(1)} -> wants ${Math.round(o.want * 100)}%`;
 
+    const sleep = () => (ctx.services.has('sleep') ? ctx.services.get('sleep') : null);
     const check = async () => {
       const v = voice();
-      if (!v || v.channelId !== null) {
+      if (!v || v.channelId !== null || sleep()?.asleep) {
         pending = null;
         return;
       }
@@ -136,7 +137,8 @@ export class DropInModule implements NimbiModule {
           if (!best || o.want > best.o.want) best = { call, person, o };
         }
       if (!best) return;
-      const chance = best.o.want * w.perMinute;
+      // tired, she wants to join less (asleep: not at all, above)
+      const chance = best.o.want * w.perMinute * (sleep()?.energy() ?? 1);
       if (rnd() >= chance) return;
       const via = whereToAsk(best.person, best.o.key);
       const person: TextAuthor = { id: best.person.id, name: best.person.owner ? '' : best.person.name, owner: best.person.owner };

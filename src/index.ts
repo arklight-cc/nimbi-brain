@@ -6,6 +6,7 @@ import { DmModule } from './dm.ts';
 import { InitiativeModule } from './initiative.ts';
 import { PresenceModule } from './presence.ts';
 import { DropInModule } from './dropIn.ts';
+import { SleepModule } from './sleep.ts';
 import { MoodModule } from './mood.ts';
 import { MemoryModule } from './memory/module.ts';
 import { RecallModule } from './memory/recallModule.ts';
@@ -17,6 +18,7 @@ export * from './dialogue/repeat.ts';
 export * from './dialogue/sentences.ts';
 export * from './dm.ts';
 export * from './dropIn.ts';
+export * from './sleep.ts';
 export * from './events.ts';
 export * from './initiative.ts';
 export * from './liveliness.ts';
@@ -57,6 +59,7 @@ export const nimbiModules: ModuleCatalog = {
   'brain.initiative': () => new InitiativeModule(),
   'brain.presence': () => new PresenceModule(),
   'brain.dropin': () => new DropInModule(),
+  'brain.sleep': () => new SleepModule(),
   'brain.mood': () => new MoodModule(),
   'brain.memory': () => new MemoryModule(),
   'brain.recall': () => new RecallModule(),
