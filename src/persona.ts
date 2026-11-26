@@ -314,6 +314,8 @@ export const personaSchema = z
         followUsual: z.string(),
         /** With every message in text: one message is short (more can follow). */
         oneNote: z.string().default(''),
+        /** With a message she starts herself (bringing something up): a little longer is fine. */
+        firstNote: z.string().default(''),
         /** Near the day's limit of replies with someone other than the owner: wind the talk down, in her own way. */
         windDownNote: z.string().default(''),
         /**

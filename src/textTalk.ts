@@ -47,8 +47,12 @@ export const textTalkConfigSchema = z
     perDay: z.number().int().nonnegative().default(25),
     /** After a restart, how many of a conversation's last lines come back from the log (it was still going on). */
     recallLines: z.number().int().nonnegative().default(10),
-    /** At most this many sentences in one message of hers (0: no limit). */
-    maxSentences: z.number().int().nonnegative().default(2),
+    /**
+     * At most this many sentences in one message of hers (0: no limit): a reply or one more right after, and a message
+     * she starts herself (bringing something up) (2026-11-27, the owner: chat lines are about fifteen characters).
+     */
+    maxSentences: z.number().int().nonnegative().default(1),
+    firstSentences: z.number().int().nonnegative().default(2),
     /** From this many replies on she tends to wind the talk down (chance rising to 1 at perDay). */
     windDownFrom: z.number().int().nonnegative().default(20),
   })
@@ -387,10 +391,10 @@ export class TextTalkModule implements NimbiModule {
           return void log(`  not sending one more (${why})`);
         }
         log(`  sending one more (${why})`);
-        const note = `${placeNote(at.place)}${fill(t.followNote, { sec: Math.round(follow.sec) })}`;
+        const note = `${placeNote(at.place)}${t.firstNote}${fill(t.followNote, { sec: Math.round(follow.sec) })}`;
         const context = withNote(await talk.proactiveContext('silence'), note);
         if (ac.signal.aborted) return;
-        const r = await replyText(c.dialogue, '', { proactive: 'silence', context, signal: ac.signal, maxSentences: cfg.maxSentences });
+        const r = await replyText(c.dialogue, '', { proactive: 'silence', context, signal: ac.signal, maxSentences: cfg.firstSentences });
         if (ac.signal.aborted) return;
         // even when she decides not to, nothing more until they write (at most two in a row)
         follow.spokeUp = true;
@@ -600,9 +604,9 @@ export class TextTalkModule implements NimbiModule {
       const ac = new AbortController();
       c.state.ac = ac;
       try {
-        const note = `${placeNote(via)}${t.oneNote}${why}`;
+        const note = `${placeNote(via)}${t.firstNote || t.oneNote}${why}`;
         const context = withNote(await talk.textContext(person.owner ? '' : mark(person.name, '')), note);
-        const r = await replyText(c.dialogue, '', { proactive, context, signal: ac.signal, maxSentences: cfg.maxSentences });
+        const r = await replyText(c.dialogue, '', { proactive, context, signal: ac.signal, maxSentences: cfg.firstSentences });
         if (ac.signal.aborted || !r.text) return false;
         c.dialogue.record({ user: '', assistant: r.text, cut: false, header: r.header }, { assistant: keep(c, r.text, r.header) });
         ctx.bus.emit('brain.said', { said: r.text, proactive: true, move: r.header?.move, mood: r.header?.mood, wait: r.header?.wait, act: r.header?.act, via: 'text' });

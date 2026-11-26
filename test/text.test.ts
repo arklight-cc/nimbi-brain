@@ -373,12 +373,12 @@ describe('talking with others', () => {
     await t.k.stop();
   });
 
-  it('one message of hers is at most two sentences; the rest is not sent', async () => {
+  it('a reply of hers is one sentence; the rest is not sent', async () => {
     const t = setup({ ながい: '⟦react neutral⟧\nひとつめ。ふたつめ。みっつめ。' }, { config: { follow: false } });
     await t.k.start();
     t.msg('ながい話して');
     await vi.advanceTimersByTimeAsync(20_000);
-    expect(t.s.sent[0]).toBe('DM: ひとつめ。ふたつめ。');
+    expect(t.s.sent[0]).toBe('DM: ひとつめ。');
     await t.k.stop();
   });
 
