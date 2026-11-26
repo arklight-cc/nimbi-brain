@@ -353,6 +353,15 @@ describe('talking with others', () => {
     await t.k.stop();
   });
 
+  it('one message of hers is at most two sentences; the rest is not sent', async () => {
+    const t = setup({ ながい: '⟦react neutral⟧\nひとつめ。ふたつめ。みっつめ。' }, { config: { follow: false } });
+    await t.k.start();
+    t.msg('ながい話して');
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(t.s.sent[0]).toBe('DM: ひとつめ。ふたつめ。');
+    await t.k.stop();
+  });
+
   it('asleep: messages wait, and are read together when she wakes, told she slept', async () => {
     const sleep = { asleep: true };
     const t = setup({}, { config: { follow: false }, sleep });
@@ -408,11 +417,13 @@ describe('talking with others', () => {
 
 describe('one more message', () => {
   it('the chance: closeness and high spirits raise it; halved with each in a row; none past max', () => {
-    const w = { bias: -0.3, closeness: 0.3, mood: 3, decay: 0.5, max: 4, goodbye: 0.5 };
-    const at = (o: { stage?: number; mood?: number; sent?: number }) => Math.round(moreChance(w, { stage: 2, mood: 0.3, moodBase: 0.3, sent: 1, ...o }) * 100);
+    const w = { bias: -0.3, closeness: 0.3, mood: 3, decay: 0.5, max: 4, goodbye: 0.5, shortChars: 20, longChars: 40 };
+    const at = (o: { stage?: number; mood?: number; sent?: number; chars?: number }) => Math.round(moreChance(w, { stage: 2, mood: 0.3, moodBase: 0.3, sent: 1, ...o }) * 100);
     expect([1, 2, 3].map((sent) => at({ sent }))).toEqual([57, 29, 14]);
     expect(at({ sent: 4 })).toBe(0);
     expect(at({ mood: 0.6 })).toBe(77);
     expect(at({ stage: 0 })).toBe(43);
+    // a long message of hers: less likely to add more
+    expect([10, 20, 40, 60, 100].map((chars) => at({ chars }))).toEqual([57, 57, 35, 21, 8]);
   });
 });

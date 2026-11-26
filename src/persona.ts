@@ -330,6 +330,9 @@ export const personaSchema = z
             max: z.number().int().positive().default(4),
             /** After a goodbye a word or two more still comes, less often (2026-11-25, the owner). */
             goodbye: z.number().min(0).max(1).default(0.5),
+            /** Her last message longer than shortChars: × e^(-(chars - shortChars) / longChars) (2026-11-27, the owner). */
+            shortChars: z.number().nonnegative().default(20),
+            longChars: z.number().positive().default(40),
           })
           .strict()
           .default({}),

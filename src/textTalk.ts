@@ -45,6 +45,8 @@ export const textTalkConfigSchema = z
     followWaitScale: perStage.default([1.5, 1.2, 1, 0.8]),
     /** Replies a day to each person other than the owner (the model costs); 0: none. */
     perDay: z.number().int().nonnegative().default(25),
+    /** At most this many sentences in one message of hers (0: no limit). */
+    maxSentences: z.number().int().nonnegative().default(2),
     /** From this many replies on she tends to wind the talk down (chance rising to 1 at perDay). */
     windDownFrom: z.number().int().nonnegative().default(20),
   })
@@ -64,9 +66,11 @@ export function typingMs(text: string, rnd: () => number = Math.random): number 
 type MoreWeights = NonNullable<Persona['text']>['more'];
 
 /** The chance to write one more message right after hers (sent: messages in a row so far, at least 1). */
-export function moreChance(w: MoreWeights, o: { stage: number; mood: number; moodBase: number; sent: number; goodbye?: boolean }): number {
+export function moreChance(w: MoreWeights, o: { stage: number; mood: number; moodBase: number; sent: number; goodbye?: boolean; chars?: number }): number {
   if (o.sent >= w.max) return 0;
-  return sigmoid(w.bias + w.closeness * o.stage + w.mood * (o.mood - o.moodBase)) * w.decay ** (o.sent - 1) * (o.goodbye ? w.goodbye : 1);
+  // a long message of hers said much already: less likely to add more (e^(-(chars - shortChars) / longChars))
+  const long = o.chars && o.chars > w.shortChars ? Math.exp(-(o.chars - w.shortChars) / w.longChars) : 1;
+  return sigmoid(w.bias + w.closeness * o.stage + w.mood * (o.mood - o.moodBase)) * w.decay ** (o.sent - 1) * (o.goodbye ? w.goodbye : 1) * long;
 }
 
 /** The chance she winds the talk down at the n-th reply of the day (n from 1). */
@@ -92,12 +96,13 @@ export function pause(ms: number, signal?: AbortSignal): Promise<boolean> {
 }
 
 /** A reply in text: all sentences joined. Empty when she chose to stay silent. */
-export async function replyText(dialogue: Dialogue, user: string, o: { context?: ReplyContext; signal?: AbortSignal; proactive?: Proactive } = {}): Promise<{ header?: Header; text: string }> {
+export async function replyText(dialogue: Dialogue, user: string, o: { context?: ReplyContext; signal?: AbortSignal; proactive?: Proactive; maxSentences?: number } = {}): Promise<{ header?: Header; text: string }> {
   let header: Header | undefined;
   const parts: string[] = [];
   for await (const ev of dialogue.reply(user, o)) {
     if (ev.type === 'header') header = ev.header;
-    else if (ev.type === 'sentence') parts.push(ev.text);
+    // one message is at most maxSentences sentences (2026-11-27, the owner: they were too long); the rest is not sent
+    else if (ev.type === 'sentence' && (!o.maxSentences || parts.length < o.maxSentences)) parts.push(ev.text);
   }
   return { header, text: header?.move === 'silent' ? '' : parts.join('') };
 }
@@ -251,16 +256,16 @@ export class TextTalkModule implements NimbiModule {
      * After a message of hers: dice decide whether she writes one more, made anew; again after that, less likely
      * each time. A message from the owner (it aborts ac) ends it. Gives the last header (for the wait).
      */
-    const burst = async (c: Conv, who: TextAuthor, at: Place, ac: AbortController, last: Header | undefined, goodbye = false): Promise<Header | undefined> => {
+    const burst = async (c: Conv, who: TextAuthor, at: Place, ac: AbortController, last: Header | undefined, goodbye = false, lastText = ''): Promise<Header | undefined> => {
       for (let sent = 1; ; sent++) {
         if (overLimit(who)) return last;
-        const p = moreChance(t.more, { stage: stageIndex(who), mood: moodNow(), moodBase: persona.mood.base, sent, goodbye });
+        const p = moreChance(t.more, { stage: stageIndex(who), mood: moodNow(), moodBase: persona.mood.base, sent, goodbye, chars: [...lastText].length });
         const pct = `${Math.round(p * 100)}%`;
         if (rnd() >= p) {
           if (p > 0) log(`  not writing more (${pct})`);
           return last;
         }
-        const r = await replyText(c.dialogue, '', { proactive: 'more', context: { note: `${placeNote(at.place)}${t.oneNote}` }, signal: ac.signal });
+        const r = await replyText(c.dialogue, '', { proactive: 'more', context: { note: `${placeNote(at.place)}${t.oneNote}` }, signal: ac.signal, maxSentences: cfg.maxSentences });
         if (ac.signal.aborted) return last;
         if (!r.text.trim()) {
           log(`  was going to write more (${pct}), but had nothing to add`);
@@ -274,6 +279,7 @@ export class TextTalkModule implements NimbiModule {
         if (!at.local) await send(at.place, r.text);
         pace.lastSentAt = Date.now();
         last = r.header;
+        lastText = r.text;
       }
     };
 
@@ -344,7 +350,7 @@ export class TextTalkModule implements NimbiModule {
         const note = `${placeNote(at.place)}${fill(t.followNote, { sec: Math.round(follow.sec) })}`;
         const context = withNote(await talk.proactiveContext('silence'), note);
         if (ac.signal.aborted) return;
-        const r = await replyText(c.dialogue, '', { proactive: 'silence', context, signal: ac.signal });
+        const r = await replyText(c.dialogue, '', { proactive: 'silence', context, signal: ac.signal, maxSentences: cfg.maxSentences });
         if (ac.signal.aborted) return;
         // even when she decides not to, nothing more until they write (at most two in a row)
         follow.spokeUp = true;
@@ -450,7 +456,7 @@ export class TextTalkModule implements NimbiModule {
         const read = at.local ? Promise.resolve(true) : pause(readMs(rnd), ac.signal);
         const context = withNote(await talk.textContext(user), note);
         if (ac.signal.aborted) return;
-        const [readDone, r] = await Promise.all([read, replyText(c.dialogue, user, { context, signal: ac.signal })]);
+        const [readDone, r] = await Promise.all([read, replyText(c.dialogue, user, { context, signal: ac.signal, maxSentences: cfg.maxSentences })]);
         if (!readDone || ac.signal.aborted) return;
         if (r.header?.emoji) {
           log(`  reacting in ${where}: ${r.header.emoji}`);
@@ -500,7 +506,7 @@ export class TextTalkModule implements NimbiModule {
         if (r.text && !windDown) {
           const more = new AbortController();
           state.ac = more;
-          last = await burst(c, from, at, more, r.header, goodbye).catch((e: unknown) => {
+          last = await burst(c, from, at, more, r.header, goodbye, r.text).catch((e: unknown) => {
             if (!more.signal.aborted) log(`could not make one more message in ${where}: ${e instanceof Error ? e.message : String(e)}`);
             return r.header;
           });
@@ -555,7 +561,7 @@ export class TextTalkModule implements NimbiModule {
       try {
         const note = `${placeNote(via)}${t.oneNote}${why}`;
         const context = withNote(await talk.textContext(person.owner ? '' : mark(person.name, '')), note);
-        const r = await replyText(c.dialogue, '', { proactive, context, signal: ac.signal });
+        const r = await replyText(c.dialogue, '', { proactive, context, signal: ac.signal, maxSentences: cfg.maxSentences });
         if (ac.signal.aborted || !r.text) return false;
         c.dialogue.record({ user: '', assistant: r.text, cut: false, header: r.header }, { assistant: keep(c, r.text, r.header) });
         ctx.bus.emit('brain.said', { said: r.text, proactive: true, move: r.header?.move, mood: r.header?.mood, wait: r.header?.wait, act: r.header?.act, via: 'text' });
