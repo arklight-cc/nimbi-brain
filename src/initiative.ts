@@ -219,10 +219,11 @@ export class InitiativeModule implements NimbiModule {
       const usual = usualPace(pace);
       const jit = 1 + (rnd() * 2 - 1) * cfg.jitter;
       // her question waits: soon, by their usual time to answer (2026-11-26, the owner: real people follow up in seconds)
-      // otherwise the header's wait, never shorter than their pace allows (someone who takes their time is not rushed)
+      // otherwise the header's wait, never shorter than their pace allows (someone who takes their time is not rushed),
+      // and longer the closer they are: with someone close, silence is fine
       const sec = pro.asked
         ? Math.min(w.pursueSec[1], Math.max(w.pursueSec[0], (usual ?? w.pursueSec[0]) * w.pursue)) * jit
-        : Math.max(base * Math.max(0.2, w.waitBase - lively()), (usual ?? 0) * w.pace) * 2 ** Math.min(pro.ignored, 3) * jit;
+        : Math.max(base * Math.max(0.2, w.waitBase - lively()), (usual ?? 0) * w.pace) * (1 + w.comfort * stage()) * 2 ** Math.min(pro.ignored, 3) * jit;
       pro.judged = 0;
       set(() => fire(sec), sec * 1000);
     };

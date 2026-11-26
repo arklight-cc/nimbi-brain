@@ -164,6 +164,8 @@ export const personaSchema = z
               .default({}),
             /** Their pace: waits are at least this many times their usual time to answer (the median of the last ones). */
             pace: z.number().nonnegative().default(1.5),
+            /** Silence is fine with someone close: waits × (1 + comfort·stage) (not when her question waits). */
+            comfort: z.number().nonnegative().default(0.25),
             /** After her question: the wait is their usual time to answer × this, within pursueSec. */
             pursue: z.number().positive().default(2),
             pursueSec: z.tuple([z.number().positive(), z.number().positive()]).default([2, 6]),
@@ -494,6 +496,18 @@ export const personaSchema = z
         laughed: z.string(),
         /** Noted with the reply when they laughed while saying it. */
         laughing: z.string(),
+        /**
+         * Sounds she may react to (2026-11-26, the owner), by the speech model's event name (Cough, Sneeze, Cry, ...):
+         * put into the conversation as their line ("(coughed)"), so she answers it as she likes.
+         */
+        sounds: z.record(z.string(), z.string()).default({}),
+        /**
+         * The chance she reacts to such a sound: σ(bias + closeness·stage + again·[she reacted to one in the last 5 minutes]).
+         */
+        soundChance: z
+          .object({ bias: z.number().default(-0.5), closeness: z.number().default(0.6), again: z.number().default(-2.5) })
+          .strict()
+          .default({}),
       })
       .strict(),
   })

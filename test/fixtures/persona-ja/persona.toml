@@ -60,6 +60,7 @@ whoOther = "いまは「{cur}」。{owner}ではない。"
 whoOwner = "いまは{owner}。"
 laughed = "（笑った）"
 laughing = "笑いながら言った。"
+sounds = { Cough = "（咳をした）" }
 
 [initiative]
 judgeLine = "{who}: {text}"

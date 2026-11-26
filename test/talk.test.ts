@@ -146,7 +146,7 @@ async function setup(replies: Record<string, string> = {}, talk: Record<string, 
     config: { persona: { dir: join(fixtures, 'persona-ja'), langDir: join(fixtures, 'lang-ja') }, talk: { warmup: false, pauseMs: { sentence: [0, 0], ellipsis: [0, 0] }, ...talk } },
     dataRoot: mkdtempSync(join(tmpdir(), 'talk-')),
   });
-  k.add(new PersonaModule(), new MoodModule(), new TalkModule({ now }), provider('speech', sp.speech), provider('hearing', he.hearing), provider('llm', { forRole: () => llm }));
+  k.add(new PersonaModule(), new MoodModule(), new TalkModule({ now, random: () => 0.1 }), provider('speech', sp.speech), provider('hearing', he.hearing), provider('llm', { forRole: () => llm }));
   if (o.memory) k.add(new MemoryModule());
   if (o.tts) k.add(provider('tts', o.tts));
   await k.start();
@@ -201,6 +201,21 @@ describe('the voice conversation', () => {
     await s.utter('ゲーム楽しい');
     expect(s.seen[2]!.messages.map((m) => m.text).join('\n')).toContain('［たなか］ぼくもやってた');
     expect(s.logs().some((l) => l.startsWith('たなか (turn') && l.endsWith('(into the conversation)'))).toBe(true);
+    await s.k.stop();
+  });
+
+  it('a cough with no words: she may react (likely the first time, rarely again right after)', async () => {
+    const s = await setup({ 咳をした: '⟦react neutral⟧\nだいじょうぶ？' });
+    await s.utter('', { event: 'Cough', voicedMs: 100, peakDb: -30 });
+    // closeness 0: σ(-0.5) = 38% > the dice 0.1
+    expect(s.seen).toHaveLength(1);
+    expect(s.seen[0]!.messages.at(-1)!.text).toContain('（咳をした）');
+    s.sp.finish();
+    await flush();
+    await s.utter('', { event: 'Cough', voicedMs: 100, peakDb: -30 });
+    // again within 5 minutes: σ(-3) = 5% < 0.1, so it passes
+    expect(s.seen).toHaveLength(1);
+    expect(s.logs().some((l) => l.includes('heard Cough (closeness 0, reacted to one lately -> 5%): letting it pass'))).toBe(true);
     await s.k.stop();
   });
 

@@ -1,5 +1,6 @@
 import { parseSection, z, type HearingService, type ModuleContext, type NimbiModule, type SpeechService } from '@arklight/nimbi-kernel';
 import { Dialogue, speakers, type ReplyContext } from '../dialogue/dialogue.ts';
+import { sigmoid } from '../liveliness.ts';
 import { bargeInSchema, BargeInJudge, type Action, type UtteranceKind } from './judge.ts';
 import { pauseAfter, Talker, type ProactiveKind } from './talker.ts';
 import { Words } from './words.ts';
@@ -113,8 +114,11 @@ export class TalkModule implements NimbiModule {
   readonly wants = ['memory', 'tts'];
   private readonly now: () => number;
 
-  constructor(opts: { now?: () => number } = {}) {
+  private readonly random: () => number;
+
+  constructor(opts: { now?: () => number; random?: () => number } = {}) {
     this.now = opts.now ?? (() => performance.now());
+    this.random = opts.random ?? Math.random;
   }
 
   async start(ctx: ModuleContext): Promise<void> {
@@ -273,6 +277,24 @@ export class TalkModule implements NimbiModule {
       apply(judge.speechEnd('', durationMs, u?.endWall ?? 0, now()).actions, 'recognition failed');
       done('dropped', '', durationMs, false, false);
     });
+    // ---- sounds she may react to: a cough, a sneeze, crying (2026-11-26, the owner: reacting to what happens) ----
+    // Put into the conversation as their line, so she answers as she likes; less likely right after another one.
+    let soundAt = -Infinity;
+    const reactToSound = (event: string | undefined, who?: { id: string; name: string }): boolean => {
+      const line = event ? persona.dialogue.sounds[event] : undefined;
+      if (!line || talker.busy || talker.preparing || speech.playing || hearing.speaking) return false;
+      const sw = persona.dialogue.soundChance;
+      const stage = memory?.stageIndex(who?.id) ?? 0;
+      const again = now() - soundAt < 300_000;
+      const p = sigmoid(sw.bias + sw.closeness * stage + (again ? sw.again : 0));
+      const yes = this.random() < p;
+      say(`  heard ${who ? `${who.name}'s ` : ''}${event} (closeness ${stage}${again ? ', reacted to one lately' : ''} -> ${Math.round(p * 100)}%): ${yes ? 'reacting' : 'letting it pass'}`);
+      if (!yes) return false;
+      soundAt = now();
+      talker.hear(who ? mark(who.name, line) : line);
+      return true;
+    };
+
     bus.on('hear.end', async (h) => {
       const u = ended.get(h.id) ?? { duringSpeech: false, endWall: 0, early: null };
       ended.delete(h.id);
@@ -284,6 +306,7 @@ export class TalkModule implements NimbiModule {
         if (u.early) talker.cancelPrepared();
         apply(judge.speechEnd('', h.durationMs, u.endWall, now()).actions, 'short sound');
         done('dropped', quick.text, h.durationMs, u.duringSpeech, false);
+        if (!u.duringSpeech) reactToSound(h.tags?.event);
         return;
       }
       const end = judge.speechEnd(quick.text, h.durationMs, u.endWall, now());
@@ -334,6 +357,8 @@ export class TalkModule implements NimbiModule {
         else if (kind === 'backchannel' && !u.duringSpeech && !talker.busy && !speech.playing) talker.hear(text);
       }
       done(ignored ? 'dropped' : kind, text, h.durationMs, u.duringSpeech, laugh);
+      // a sound with no words to answer (a cough, a sneeze): she may react
+      if (kind !== 'turn' && !u.duringSpeech) reactToSound(h.tags?.event);
     });
 
     const mark = speakers(lang).line;
@@ -344,8 +369,9 @@ export class TalkModule implements NimbiModule {
     // Their backchannels and short sounds pass. They cannot stop her (only the owner's voice can, for now).
     bus.on('hear.other', (h) => {
       const text = h.text.trim();
+      const kind = text ? judge.classify(text, h.durationMs) : 'noise';
+      if (kind !== 'turn') reactToSound(h.tags?.event, { id: h.userId, name: h.name });
       if (!text || (h.voicedMs < b.minSpeechMs && h.peakDb < b.keepShortAboveDb)) return;
-      const kind = judge.classify(text, h.durationMs);
       if (kind === 'noise') return;
       const laugh = laughed({ event: h.tags?.event, text });
       const free = !talker.busy && !talker.preparing && !speech.playing && !hearing.speaking;
