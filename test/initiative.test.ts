@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Kernel, type LlmRequest, type NimbiModule } from '@arklight/nimbi-kernel';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { checkChance, contentAfterSmallTalk, InitiativeModule, isFarewell, loadLang, loadPersona, PersonaModule, proactiveStyle, speakChance, weakChance, type ContextSource, type ProactiveSource } from '../src/index.ts';
+import { checkChance, contentAfterSmallTalk, mutterChance, usualPace, InitiativeModule, isFarewell, loadLang, loadPersona, PersonaModule, proactiveStyle, speakChance, weakChance, type ContextSource, type ProactiveSource } from '../src/index.ts';
 
 const fixtures = join('test', 'fixtures');
 const persona = loadPersona(join(fixtures, 'persona-ja'));
@@ -117,16 +117,62 @@ describe('speaking first', () => {
   });
 
   it('a low score means not now: it looks again when the silence is half as long again', async () => {
-    const s = setup({}, { score: '20', random: 0.55 });
+    const s = setup({}, { score: '20', random: 0.7 });
     await s.k.start();
-    s.said('normal'); // 10 s (× 1.025 by the dice)
-    await vi.advanceTimersByTimeAsync(10_300);
-    // check: -1.2 + 2·(1 - e^(-10/20)) = -0.41 -> 40%; topic: -0.5 + 2·0.6 - 1·1 + 4·(0.2 - 0.5) = -1.5 -> 18%
-    // the die 0.55: not below 40%, nor below 40% + 60%·18% = 51%
-    expect(s.logs().at(-1)).toBe('  not speaking first yet (quiet 10 s; the moment 20/100, lively 0.60, closeness 0, thin 1, unanswered 0 -> check 40%, topic 18%; looking again at 15 s)');
-    await vi.advanceTimersByTimeAsync(5200);
+    s.said('normal'); // 10 s (× 1.1 by the dice)
+    await vi.advanceTimersByTimeAsync(11_100);
+    // check: -1.2 + 2·(1 - e^(-11/20)) -> 41%; mutter: -1.8 + 1.5·0.42 - 1·0.6 -> 15%; topic: -0.5 + 2·0.6 - 1 + 4·(0.2 - 0.5) -> 18%
+    // the die 0.7: past 41% + 59%·15% + 59%·85%·18% = 59%
+    expect(s.logs().at(-1)).toBe('  not speaking first yet (quiet 11 s; the moment 20/100, lively 0.60, closeness 0, thin 1, unanswered 0 -> check 41%, mutter 15%, topic 18%; looking again at 17 s)');
+    await vi.advanceTimersByTimeAsync(5500);
     expect(s.seen).toHaveLength(2);
-    expect(s.seen[1]!.messages[0]!.text).toContain('（15秒黙っている。）');
+    expect(s.seen[1]!.messages[0]!.text).toContain('（17秒黙っている。）');
+    await s.k.stop();
+  });
+
+  it('her question gets no answer: she follows it up soon, saying it another way', async () => {
+    const s = setup();
+    await s.k.start();
+    s.k.bus.emit('brain.said', { said: 'きょうゲームする？', proactive: false, wait: 'long', via: 'voice' });
+    // not the long wait: their usual time to answer is not known yet, so 2 s × 2 = 4 s
+    await vi.advanceTimersByTimeAsync(3900);
+    expect(s.state.spoke).toEqual([]);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(s.state.spoke).toEqual(['silence']);
+    expect((await s.proactive[0]!('silence'))?.note).toBe('言い直す。');
+    expect(s.logs().some((l) => l.startsWith('  speaking first: following up her question') && l.includes(', her question waits'))).toBe(true);
+    await s.k.stop();
+  });
+
+  it('learns how long the owner takes to answer, and does not rush someone who takes their time', async () => {
+    const s = setup();
+    await s.k.start();
+    for (let i = 0; i < 3; i++) {
+      s.said('long');
+      await vi.advanceTimersByTimeAsync(6000); // they answer after 6 s
+      s.k.bus.emit('hear.start', { at: 0 });
+      s.heard('turn', 'そうだね、それでさ');
+    }
+    s.said('short'); // 5 s, but they usually take 6 s: at least 6 × 1.5 = 9 s
+    await vi.advanceTimersByTimeAsync(8900);
+    expect(s.state.spoke).toEqual([]);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(s.state.spoke).toEqual(['silence']);
+    expect(s.logs().some((l) => l.includes('they usually answer in 6 s'))).toBe(true);
+    await s.k.stop();
+  });
+
+  it('sometimes she mutters to herself; no answer to a mutter is not counted as being ignored', async () => {
+    const s = setup({ minGapSec: 0 }, { random: 0.6 });
+    await s.k.start();
+    s.said('long'); // 25 s × 1.05
+    await vi.advanceTimersByTimeAsync(26_400);
+    // check 56%, mutter 21% of the rest: the die 0.6 falls on the mutter
+    expect(s.state.spoke).toEqual(['silence']);
+    expect((await s.proactive[0]!('silence'))?.note).toBe('つぶやく。');
+    s.k.bus.emit('brain.said', { said: 'ねむ……', proactive: true, wait: 'short', via: 'voice' });
+    await vi.advanceTimersByTimeAsync(5500);
+    expect(s.logs().at(-1)).toBe('  spoke first and got no answer, so not chasing (waited 5 s; she only muttered, so not counted)');
     await s.k.stop();
   });
 
@@ -236,6 +282,12 @@ describe('the chances', () => {
     expect(at({ lively: 0.15, weak: 3, score: 30 })).toBe(2);
     expect(at({ ignored: 1 })).toBe(45);
     expect(at({ score: null })).toBe(62); // no judge: its part is left out
+  });
+  it('muttering: likelier the longer the silence, less when lively or her question waits; their usual pace', () => {
+    const m = (quietSec: number, lively: number, asked = false) => Math.round(mutterChance(w, { quietSec, lively, asked }) * 100);
+    expect([m(10, 0), m(60, 0), m(60, 0.8), m(60, 0, true)]).toEqual([23, 41, 24, 9]);
+    expect(usualPace([3, 1, 8])).toBe(3);
+    expect(usualPace([3, 1])).toBeNull();
   });
   it('thin answers: 1 - e^(-n / 1.5)', () => {
     expect([0, 1, 2, 3].map((n) => Math.round(weakChance(w, n) * 100))).toEqual([0, 49, 74, 86]);

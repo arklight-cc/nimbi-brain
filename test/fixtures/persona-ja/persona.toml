@@ -71,6 +71,8 @@ weakNote = "反応が薄い。"
 afterGreetNote = "あいさつのあと。"
 checkNote = "聞こえてるか確かめる。"
 checkInNote = "聞いてるか聞く。"
+pursueNote = "言い直す。"
+mutterNote = "つぶやく。"
 styleNote = "今回は{style}話す。"
 
 [[initiative.styles]]

@@ -107,6 +107,10 @@ export const personaSchema = z
         checkNote: z.string().default(''),
         /** Checking on them after something she said got no reaction: are they listening, what did they think (no new topic). */
         checkInNote: z.string().default(''),
+        /** Checking on them after her question got no answer: say it another way, or nudge (not the same words again). */
+        pursueNote: z.string().default(''),
+        /** Muttering to herself: a line that asks for no answer (her mood, sleepiness, what was just said). */
+        mutterNote: z.string().default(''),
         /** {style}: the chosen style's text. */
         styleNote: z.string(),
         styles: z
@@ -139,9 +143,30 @@ export const personaSchema = z
                 waitSec: z.number().positive().default(20),
                 ignored: z.number().default(-1),
                 unheard: z.number().default(1.5),
+                /** Her last line was a question and no answer came. */
+                asked: z.number().default(2),
               })
               .strict()
               .default({}),
+            /**
+             * Muttering to herself (asks for no answer, so no answer does not count as ignored):
+             *   mutter = σ(bias + wait·(1 - e^(-quiet s / waitSec)) + lively·L + asked·[her question is waiting])
+             */
+            mutter: z
+              .object({
+                bias: z.number().default(-1.8),
+                wait: z.number().default(1.5),
+                waitSec: z.number().positive().default(20),
+                lively: z.number().default(-1),
+                asked: z.number().default(-2),
+              })
+              .strict()
+              .default({}),
+            /** Their pace: waits are at least this many times their usual time to answer (the median of the last ones). */
+            pace: z.number().nonnegative().default(1.5),
+            /** After her question: the wait is their usual time to answer × this, within pursueSec. */
+            pursue: z.number().positive().default(2),
+            pursueSec: z.tuple([z.number().positive(), z.number().positive()]).default([2, 6]),
             waitBase: z.number().positive().default(1.2),
             weakScale: z.number().positive().default(1.5),
           })

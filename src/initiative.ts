@@ -11,6 +11,8 @@
  * - After a goodbye from the owner, not until they speak again. Not in an empty call, not while they type.
  * - Thin answers (backchannels only, short sounds, silence) in a row: the more, the likelier the reply is told so.
  */
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { parseSection, z, type LlmProvider, type ModuleContext, type NimbiModule } from '@arklight/nimbi-kernel';
 import type { Lang } from './lang.ts';
 import type { Persona } from './persona.ts';
@@ -42,9 +44,22 @@ export function speakChance(w: InitiativeChance, o: { lively: number; stage: num
 }
 
 /** The chance to check on them now (are you listening, what did you think, can you hear me). */
-export function checkChance(w: InitiativeChance, o: { stage: number; quietSec: number; ignored: number; unheard: boolean }): number {
+export function checkChance(w: InitiativeChance, o: { stage: number; quietSec: number; ignored: number; unheard: boolean; asked?: boolean }): number {
   const c = w.check;
-  return sigmoid(c.bias + c.closeness * o.stage + c.wait * (1 - Math.exp(-o.quietSec / c.waitSec)) + c.ignored * o.ignored + (o.unheard ? c.unheard : 0));
+  return sigmoid(c.bias + c.closeness * o.stage + c.wait * (1 - Math.exp(-o.quietSec / c.waitSec)) + c.ignored * o.ignored + (o.unheard ? c.unheard : 0) + (o.asked ? c.asked : 0));
+}
+
+/** The chance to mutter to herself now (a line that asks for no answer). */
+export function mutterChance(w: InitiativeChance, o: { quietSec: number; lively: number; asked: boolean }): number {
+  const m = w.mutter;
+  return sigmoid(m.bias + m.wait * (1 - Math.exp(-o.quietSec / m.waitSec)) + m.lively * o.lively + (o.asked ? m.asked : 0));
+}
+
+/** The middle of their last times to answer (seconds), or null with fewer than three. */
+export function usualPace(samples: readonly number[]): number | null {
+  if (samples.length < 3) return null;
+  const a = [...samples].sort((x, y) => x - y);
+  return a[Math.floor(a.length / 2)]!;
 }
 
 /** The chance the reply is told the owner's answers are thin. */
@@ -145,10 +160,35 @@ export class InitiativeModule implements NimbiModule {
       greeted: false,
       /** Nothing at all was heard since her greeting (not a sound, from anyone). */
       unheard: false,
-      /** This time she speaks first to check on them: can they hear her, or are they listening. */
-      checking: false as false | 'heard' | 'listening',
+      /** This time she speaks first to check on them: can they hear her, are they listening, or her question waits. */
+      checking: false as false | 'heard' | 'listening' | 'asked',
+      /** This time she mutters to herself (no answer expected, so none is not counted as ignored). */
+      muttering: false,
+      /** The last time she spoke first, she muttered. */
+      muttered: false,
+      /** Her last line was a question, and nothing has come back yet. */
+      asked: false,
+      /** When her last line ended (to learn how long the owner takes to answer). */
+      saidAt: 0,
       typingAt: 0,
     };
+    // the owner's pace: how long they usually take to answer her (seconds; the last nine, kept in a file)
+    const pacePath = join(ctx.dataDir, 'pace.json');
+    let pace: number[] = [];
+    try {
+      if (existsSync(pacePath)) pace = (JSON.parse(readFileSync(pacePath, 'utf8')) as number[]).filter((x) => typeof x === 'number');
+    } catch {
+      pace = [];
+    }
+    const addPace = (sec: number) => {
+      pace = [...pace, Math.round(sec * 10) / 10].slice(-9);
+      try {
+        writeFileSync(pacePath, JSON.stringify(pace));
+      } catch {
+        // without it the pace is only learned again
+      }
+    };
+    const question = phrases.question ? new RegExp(`(?:${phrases.question})\\s*$`, 'u') : null;
     const w = text.chance;
     const lively = () => (ctx.services.has('liveliness') ? ctx.services.get('liveliness').value : 0);
     const stage = () => (ctx.services.has('memory') ? ctx.services.get('memory').stageIndex() : 0);
@@ -176,7 +216,13 @@ export class InitiativeModule implements NimbiModule {
       cancel();
       if (!cfg.enabled || pro.wait === 'none' || pro.farewell) return;
       const base = { short: cfg.shortSec, normal: cfg.normalSec, long: cfg.longSec }[pro.wait ?? 'normal'] ?? cfg.normalSec;
-      const sec = base * Math.max(0.2, w.waitBase - lively()) * 2 ** Math.min(pro.ignored, 3) * (1 + (rnd() * 2 - 1) * cfg.jitter);
+      const usual = usualPace(pace);
+      const jit = 1 + (rnd() * 2 - 1) * cfg.jitter;
+      // her question waits: soon, by their usual time to answer (2026-11-26, the owner: real people follow up in seconds)
+      // otherwise the header's wait, never shorter than their pace allows (someone who takes their time is not rushed)
+      const sec = pro.asked
+        ? Math.min(w.pursueSec[1], Math.max(w.pursueSec[0], (usual ?? w.pursueSec[0]) * w.pursue)) * jit
+        : Math.max(base * Math.max(0.2, w.waitBase - lively()), (usual ?? 0) * w.pace) * 2 ** Math.min(pro.ignored, 3) * jit;
       pro.judged = 0;
       set(() => fire(sec), sec * 1000);
     };
@@ -195,9 +241,9 @@ export class InitiativeModule implements NimbiModule {
         if (ctx.services.has('liveliness')) ctx.services.get('liveliness').silence();
       }
       if (pro.spokeUp) {
-        // she spoke first and got no answer: no chasing (next time after they speak)
-        pro.ignored++;
-        log(`  spoke first and got no answer, so not chasing (waited ${Math.round(waited)} s)`);
+        // she spoke first and got no answer: no chasing (next time after they speak). A mutter asked for none.
+        if (!pro.muttered) pro.ignored++;
+        log(`  spoke first and got no answer, so not chasing (waited ${Math.round(waited)} s${pro.muttered ? '; she only muttered, so not counted' : ''})`);
         return;
       }
       const gap = cfg.minGapSec * 1000 - (Date.now() - pro.lastAt);
@@ -215,25 +261,33 @@ export class InitiativeModule implements NimbiModule {
       // two ways, each its own chance (2026-11-26, the owner): checking on them (likelier the less close and the
       // longer the silence), or a topic (likelier the closer). One die: below check, a check; else a topic by its share.
       const unheard = pro.greeted && pro.unheard;
-      const pc = text.checkNote || text.checkInNote ? checkChance(w, { stage: o.stage, quietSec: waited, ignored: o.ignored, unheard }) : 0;
+      const asked = pro.asked && !unheard;
+      const pc = text.checkNote || text.checkInNote ? checkChance(w, { stage: o.stage, quietSec: waited, ignored: o.ignored, unheard, asked }) : 0;
+      const pm = text.mutterNote ? mutterChance(w, { quietSec: waited, lively: o.lively, asked }) : 0;
       const pt = speakChance(w, o);
-      const why = `the moment ${score ?? 'unknown'}/100, lively ${o.lively.toFixed(2)}, closeness ${o.stage}, thin ${o.weak}, unanswered ${o.ignored}${unheard ? ', nothing back since her greeting' : ''} -> check ${Math.round(pc * 100)}%, topic ${Math.round(pt * 100)}%`;
+      const usual = usualPace(pace);
+      const why = `the moment ${score ?? 'unknown'}/100, lively ${o.lively.toFixed(2)}, closeness ${o.stage}, thin ${o.weak}, unanswered ${o.ignored}${unheard ? ', nothing back since her greeting' : asked ? ', her question waits' : ''}${usual !== null ? `, they usually answer in ${usual} s` : ''} -> check ${Math.round(pc * 100)}%, mutter ${Math.round(pm * 100)}%, topic ${Math.round(pt * 100)}%`;
+      // one die: a check, else a mutter, else a topic, each by its chance of what is left
       const die = rnd();
-      const how: 'check' | 'topic' | null = die < pc ? 'check' : die < pc + (1 - pc) * pt ? 'topic' : null;
+      const how: 'check' | 'mutter' | 'topic' | null = die < pc ? 'check' : die < pc + (1 - pc) * pm ? 'mutter' : die < pc + (1 - pc) * pm + (1 - pc) * (1 - pm) * pt ? 'topic' : null;
       if (!how) {
         const next = Math.min(waited * 1.5, waited + 120);
         log(`  not speaking first yet (quiet ${Math.round(waited)} s; ${why}; looking again at ${Math.round(next)} s)`);
         return recheck(next, waited);
       }
-      pro.checking = how === 'check' ? (unheard ? 'heard' : 'listening') : false;
+      pro.checking = how === 'check' ? (unheard ? 'heard' : asked ? 'asked' : 'listening') : false;
+      pro.muttering = how === 'mutter';
       if (!talk.speakUp()) {
         pro.checking = false;
+        pro.muttering = false;
         return;
       }
       pro.lastAt = Date.now();
       pro.spokeUp = true;
+      pro.muttered = how === 'mutter';
       pro.unheard = false;
-      log(`  speaking first: ${how === 'check' ? (unheard ? 'checking they can hear her' : 'checking on them') : 'a topic'} (quiet ${Math.round(waited)} s; wait ${pro.wait ?? 'normal'}; ${why}${weakNow() ? '; thin answers' : ''})`);
+      pro.asked = false;
+      log(`  speaking first: ${how === 'check' ? (unheard ? 'checking they can hear her' : asked ? 'following up her question' : 'checking on them') : how === 'mutter' ? 'muttering to herself' : 'a topic'} (quiet ${Math.round(waited)} s; wait ${pro.wait ?? 'normal'}; ${why}${weakNow() ? '; thin answers' : ''})`);
     };
 
     /** Topic candidates from memory (empty without it). */
@@ -251,7 +305,12 @@ export class InitiativeModule implements NimbiModule {
         const c = pro.checking;
         pro.checking = false;
         pro.greeted = false;
-        return { note: c === 'heard' ? text.checkNote || text.checkInNote : text.checkInNote || text.checkNote };
+        const note = c === 'heard' ? text.checkNote : c === 'asked' ? text.pursueNote : text.checkInNote;
+        return { note: note || text.checkInNote || text.checkNote };
+      }
+      if (pro.muttering) {
+        pro.muttering = false;
+        return { note: text.mutterNote };
       }
       if (pro.greeted) {
         pro.greeted = false;
@@ -267,12 +326,16 @@ export class InitiativeModule implements NimbiModule {
 
     ctx.bus.on('brain.said', (e) => {
       if (e.via !== 'voice') return; // text has its own follow-up
+      pro.asked = !!question && !!e.said.trim() && question.test(e.said.trim());
+      pro.saidAt = e.said.trim() ? Date.now() : 0;
       // right after a greeting: soon (they may answer first; then it is a normal reply)
       pro.wait = pro.greeted && e.proactive ? 'short' : e.wait;
       schedule();
     });
     ctx.bus.on('brain.heard', (e) => {
       pro.unheard = false;
+      pro.asked = false;
+      if (e.kind !== 'dropped') pro.muttered = false;
       if (e.via === 'text') cancel();
       if (e.kind === 'turn' || e.kind === 'backchannel' || e.kind === 'dropped') {
         pro.lastText = e.via === 'text';
@@ -290,6 +353,13 @@ export class InitiativeModule implements NimbiModule {
     });
     ctx.bus.on('hear.start', () => {
       pro.unheard = false;
+      pro.asked = false;
+      // how long they took to start answering her (within 20 s: longer is not an answer to her line)
+      if (pro.saidAt) {
+        const sec = (Date.now() - pro.saidAt) / 1000;
+        if (sec >= 0.2 && sec <= 20) addPace(sec);
+        pro.saidAt = 0;
+      }
       cancel();
     });
     // someone else talking in the call: not now; when they finish, the silence is counted again

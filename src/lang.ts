@@ -81,6 +81,8 @@ export const langSchema = z.object({
       smallTalkStrip: regex,
       /** Words that may be an invitation to a call (case ignored). */
       callRequest: regex.optional(),
+      /** A line that ends in a question (she waits for an answer, and soon follows it up when none comes). */
+      question: regex.optional(),
     })
     .strict()
     .optional(),
