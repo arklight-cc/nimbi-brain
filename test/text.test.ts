@@ -354,19 +354,22 @@ describe('talking with others', () => {
     await t.k.stop();
   });
 
-  it('after a restart, a conversation still going on comes back from the log, so a plain yes is understood', async () => {
+  it('lines the log has and she does not have in mind come back (after a restart: the last ones), so a plain yes is understood', async () => {
     const rows = [
-      { role: 'user', text: 'ゲームしよ', speaker_id: 'owner', interrupted: 0 },
-      { role: 'assistant', text: 'いいよ、何する？', speaker_id: null, interrupted: 0 },
+      { id: 1, role: 'user', text: 'ゲームしよ', speaker_id: 'owner', interrupted: 0 },
+      { id: 2, role: 'assistant', text: 'いいよ、何する？', speaker_id: null, interrupted: 0 },
     ];
     const memory = { log: { sessionId: 's1', sessionIn: () => null, turns: () => rows }, names: () => ({}), settings: { ownerId: 'owner' }, heard: () => {}, said: () => 1, takeUserId: () => undefined, stageIndex: () => 2, namePlace: () => {} };
     const t = setup({}, { config: { follow: false }, memory });
     await t.k.start();
     t.k.bus.emit('kernel.started', {});
     expect(t.dialogue.lines.map((l) => l.text)).toEqual(['ゲームしよ', 'いいよ、何する？']);
+    // said where she did not see it (lines 3 and 4 in the log only): only those come in
+    rows.push({ id: 3, role: 'user', text: 'マリカーで', speaker_id: 'owner', interrupted: 0 }, { id: 4, role: 'assistant', text: 'おっけー', speaker_id: null, interrupted: 0 });
     t.msg('うん');
     await vi.advanceTimersByTimeAsync(20_000);
-    expect(t.seen[0]!.messages.map((m) => m.text).join('\n')).toContain('いいよ、何する？');
+    expect(t.dialogue.lines.slice(0, 4).map((l) => [l.id, l.text])).toEqual([[1, 'ゲームしよ'], [2, 'いいよ、何する？'], [3, 'マリカーで'], [4, 'おっけー']]);
+    expect(t.seen[0]!.messages.map((m) => m.text).join('\n')).toContain('マリカーで');
     await t.k.stop();
   });
 

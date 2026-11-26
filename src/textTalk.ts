@@ -197,26 +197,35 @@ export class TextTalkModule implements NimbiModule {
      * A conversation she has nothing of in mind (after a restart) that is still going on in the log: its last lines
      * go back into it, so a "yes" right after a restart is not taken as talk not meant for her (2026-11-27, the owner).
      */
-    const recalled = new Set<Conv>();
+    /**
+     * What she has in mind lacks lines the log has for a conversation still going on (after a restart, or said where she
+     * did not see it): the missing ones, after the newest line she has (by log number), go back in, at most recallLines;
+     * with nothing in mind, the last recallLines. Not while a reply is being made there (2026-11-27, the owner).
+     */
     const recallRecent = (c: Conv) => {
-      // once, when the conversation first comes up after a start (not while a reply is being made)
-      if (recalled.has(c)) return;
-      recalled.add(c);
       const m = memory();
       const log2 = m?.log;
-      if (!m || !log2 || c.dialogue.lines.length > 0) return;
+      if (!m || !log2 || c.state.ac || c.state.pending) return;
       const sid = c.key ? log2.sessionIn(c.key) : log2.sessionId;
       if (!sid) return;
+      const lines = c.dialogue.lines;
+      const ids = lines.map((l) => l.id).filter((n): n is number => typeof n === 'number');
+      // lines without log numbers (made up, or kept from before) cannot be matched: leave it
+      if (lines.length > 0 && ids.length === 0) return;
+      const newest = ids.length ? Math.max(...ids) : -1;
       const names = m.names();
-      const rows = log2.turns(sid).filter((r) => r.role !== 'event' && r.text.trim()).slice(-cfg.recallLines);
+      const rows = log2
+        .turns(sid)
+        .filter((r) => r.role !== 'event' && r.text.trim() && r.id > newest)
+        .slice(-cfg.recallLines);
       for (const r of rows) {
-        if (r.role === 'assistant') c.dialogue.push({ role: 'assistant', text: r.text, cut: !!r.interrupted });
+        if (r.role === 'assistant') c.dialogue.push({ role: 'assistant', text: r.text, cut: !!r.interrupted, id: r.id });
         else {
           const other = r.speaker_id && r.speaker_id !== m.settings.ownerId ? (names[r.speaker_id] ?? r.speaker_id) : null;
-          c.dialogue.push({ role: 'user', text: other ? mark(other, r.text) : r.text });
+          c.dialogue.push({ role: 'user', text: other ? mark(other, r.text) : r.text, id: r.id });
         }
       }
-      if (rows.length) log(`  brought back the last ${rows.length} lines of ${c.key ?? 'the main conversation'} from the log`);
+      if (rows.length) log(`  brought back ${rows.length} line(s) of ${c.key ?? 'the main conversation'} from the log that she did not have in mind`);
     };
     // the main conversation (the owner's DMs and calls) at start, once every module runs
     ctx.bus.on('kernel.started', () => recallRecent(main));
@@ -225,10 +234,7 @@ export class TextTalkModule implements NimbiModule {
       const key = place.kind === 'dm' ? `dm:${from.id}` : `ch:${place.channelId}`;
       if (place.kind === 'channel') memory()?.namePlace(key, place.name);
       let c = convs.get(key);
-      if (!c) {
-        convs.set(key, (c = { key, dialogue: talk.newDialogue(), state: { ac: null, pending: '' } }));
-        recallRecent(c);
-      }
+      if (!c) convs.set(key, (c = { key, dialogue: talk.newDialogue(), state: { ac: null, pending: '' } }));
       return c;
     };
 
@@ -437,6 +443,7 @@ export class TextTalkModule implements NimbiModule {
       }
       if (from.owner && ownerInCall()) return talk.chat(said);
       const c = convFor(at.place, from);
+      recallRecent(c);
       const where = label(at.place);
       const who = from.owner ? 'owner' : from.name;
       memory()?.heard({ text: said, kind: 'turn', source: 'text', durationMs: 0, speakerId: from.owner ? undefined : from.id, name: from.name, place: c.key });
