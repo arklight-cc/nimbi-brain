@@ -13,7 +13,7 @@ const DM: TextPlace = { kind: 'dm' };
 const OWNER = { id: 'owner', name: 'あなた', owner: true };
 const CH: TextPlace = { kind: 'channel', channelId: 'ch1', name: 'general' };
 
-function setup(replies: Record<string, string>, o: { score?: string; random?: number; config?: Record<string, unknown>; noText?: boolean; sleep?: { asleep: boolean } } = {}) {
+function setup(replies: Record<string, string>, o: { score?: string; random?: number; config?: Record<string, unknown>; noText?: boolean; sleep?: { asleep: boolean }; memory?: unknown } = {}) {
   const seen: LlmRequest[] = [];
   const llm = {
     name: 'fake',
@@ -73,6 +73,7 @@ function setup(replies: Record<string, string>, o: { score?: string; random?: nu
       usualPlace: () => s.usual,
       leave: () => {},
     }),
+    ...(o.memory ? [provider('memory', o.memory)] : []),
     ...(o.sleep ? [provider('sleep', { get asleep() { return o.sleep!.asleep; }, state: 'asleep', energy: () => 0, called: () => false })] : []),
   );
   const msg = (text: string, place: TextPlace = DM, mentioned = false, id = 'm1', from = OWNER) => k.bus.emit('text.message', { id, place, text, mentioned, from });
@@ -350,6 +351,22 @@ describe('talking with others', () => {
     await vi.advanceTimersByTimeAsync(20_000);
     expect(t.seen[1]!.messages.at(-1)!.text).toContain('いつものざつだんでいいか聞く。'); // "yes" alone still counts as the invitation
     expect(t.s.joins).toEqual(['called in DM']);
+    await t.k.stop();
+  });
+
+  it('after a restart, a conversation still going on comes back from the log, so a plain yes is understood', async () => {
+    const rows = [
+      { role: 'user', text: 'ゲームしよ', speaker_id: 'owner', interrupted: 0 },
+      { role: 'assistant', text: 'いいよ、何する？', speaker_id: null, interrupted: 0 },
+    ];
+    const memory = { log: { sessionId: 's1', sessionIn: () => null, turns: () => rows }, names: () => ({}), settings: { ownerId: 'owner' }, heard: () => {}, said: () => 1, takeUserId: () => undefined, stageIndex: () => 2, namePlace: () => {} };
+    const t = setup({}, { config: { follow: false }, memory });
+    await t.k.start();
+    t.k.bus.emit('kernel.started', {});
+    expect(t.dialogue.lines.map((l) => l.text)).toEqual(['ゲームしよ', 'いいよ、何する？']);
+    t.msg('うん');
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(t.seen[0]!.messages.map((m) => m.text).join('\n')).toContain('いいよ、何する？');
     await t.k.stop();
   });
 

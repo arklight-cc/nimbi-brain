@@ -45,6 +45,8 @@ export const textTalkConfigSchema = z
     followWaitScale: perStage.default([1.5, 1.2, 1, 0.8]),
     /** Replies a day to each person other than the owner (the model costs); 0: none. */
     perDay: z.number().int().nonnegative().default(25),
+    /** After a restart, how many of a conversation's last lines come back from the log (it was still going on). */
+    recallLines: z.number().int().nonnegative().default(10),
     /** At most this many sentences in one message of hers (0: no limit). */
     maxSentences: z.number().int().nonnegative().default(2),
     /** From this many replies on she tends to wind the talk down (chance rising to 1 at perDay). */
@@ -96,15 +98,17 @@ export function pause(ms: number, signal?: AbortSignal): Promise<boolean> {
 }
 
 /** A reply in text: all sentences joined. Empty when she chose to stay silent. */
-export async function replyText(dialogue: Dialogue, user: string, o: { context?: ReplyContext; signal?: AbortSignal; proactive?: Proactive; maxSentences?: number } = {}): Promise<{ header?: Header; text: string }> {
+export async function replyText(dialogue: Dialogue, user: string, o: { context?: ReplyContext; signal?: AbortSignal; proactive?: Proactive; maxSentences?: number } = {}): Promise<{ header?: Header; text: string; raw: string }> {
   let header: Header | undefined;
+  let raw = '';
   const parts: string[] = [];
   for await (const ev of dialogue.reply(user, o)) {
     if (ev.type === 'header') header = ev.header;
     // one message is at most maxSentences sentences (2026-11-27, the owner: they were too long); the rest is not sent
     else if (ev.type === 'sentence' && (!o.maxSentences || parts.length < o.maxSentences)) parts.push(ev.text);
+    else if (ev.type === 'done') raw = ev.raw;
   }
-  return { header, text: header?.move === 'silent' ? '' : parts.join('') };
+  return { header, text: header?.move === 'silent' ? '' : parts.join(''), raw };
 }
 
 /** The middle of the last five (ms), or null. */
@@ -189,12 +193,42 @@ export class TextTalkModule implements NimbiModule {
     // ---- conversations: the owner's DMs share the call's; a DM with someone else, and a channel, are their own ----
     const main: Conv = { dialogue: talk.dialogue, state: { ac: null, pending: '' } };
     const convs = new Map<string, Conv>();
+    /**
+     * A conversation she has nothing of in mind (after a restart) that is still going on in the log: its last lines
+     * go back into it, so a "yes" right after a restart is not taken as talk not meant for her (2026-11-27, the owner).
+     */
+    const recalled = new Set<Conv>();
+    const recallRecent = (c: Conv) => {
+      // once, when the conversation first comes up after a start (not while a reply is being made)
+      if (recalled.has(c)) return;
+      recalled.add(c);
+      const m = memory();
+      const log2 = m?.log;
+      if (!m || !log2 || c.dialogue.lines.length > 0) return;
+      const sid = c.key ? log2.sessionIn(c.key) : log2.sessionId;
+      if (!sid) return;
+      const names = m.names();
+      const rows = log2.turns(sid).filter((r) => r.role !== 'event' && r.text.trim()).slice(-cfg.recallLines);
+      for (const r of rows) {
+        if (r.role === 'assistant') c.dialogue.push({ role: 'assistant', text: r.text, cut: !!r.interrupted });
+        else {
+          const other = r.speaker_id && r.speaker_id !== m.settings.ownerId ? (names[r.speaker_id] ?? r.speaker_id) : null;
+          c.dialogue.push({ role: 'user', text: other ? mark(other, r.text) : r.text });
+        }
+      }
+      if (rows.length) log(`  brought back the last ${rows.length} lines of ${c.key ?? 'the main conversation'} from the log`);
+    };
+    // the main conversation (the owner's DMs and calls) at start, once every module runs
+    ctx.bus.on('kernel.started', () => recallRecent(main));
     const convFor = (place: TextPlace, from: TextAuthor): Conv => {
       if (place.kind === 'dm' && from.owner) return main;
       const key = place.kind === 'dm' ? `dm:${from.id}` : `ch:${place.channelId}`;
       if (place.kind === 'channel') memory()?.namePlace(key, place.name);
       let c = convs.get(key);
-      if (!c) convs.set(key, (c = { key, dialogue: talk.newDialogue(), state: { ac: null, pending: '' } }));
+      if (!c) {
+        convs.set(key, (c = { key, dialogue: talk.newDialogue(), state: { ac: null, pending: '' } }));
+        recallRecent(c);
+      }
       return c;
     };
 
@@ -470,7 +504,7 @@ export class TextTalkModule implements NimbiModule {
         c.dialogue.record({ user, assistant: r.text, cut: false, header: r.header }, { user: userId, assistant: r.text ? keep(c, r.text, r.header) : undefined });
         if (r.text) countReply(from);
         ctx.bus.emit('brain.said', { said: r.text, proactive: false, move: r.header?.move, mood: r.header?.mood, wait: r.header?.wait, act: r.header?.act, via: 'text' });
-        log(r.text ? `her (${where}${r.header?.found ? `, ${r.header.move}, ${r.header.mood}` : ''}) "${r.text}"` : `her (${where}) (wrote no reply)`);
+        log(r.text ? `her (${where}${r.header?.found ? `, ${r.header.move}, ${r.header.mood}` : ''}) "${r.text}"` : `her (${where}) (wrote no reply: ${r.header?.found ? `${r.header.move} ${r.header.mood}` : 'no header'}; the model wrote ${JSON.stringify(r.raw.slice(0, 160))})`);
         if (r.text) {
           if (!at.local) await send(at.place, r.text);
           if (from.owner) pace.lastSentAt = Date.now();
