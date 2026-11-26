@@ -484,6 +484,8 @@ export class TextTalkModule implements NimbiModule {
           if (!(await presence()?.joinOwner(`called in ${where}`, { arrive: true }))) log('  said she would join, but the owner is in no call and she has no usual place');
           return;
         }
+        // she went to bed: no more messages after her good night
+        if (r.header?.act === 'sleep') return;
         if (r.header?.act === 'join' && invited && theirCall) {
           // someone else's invitation: their call, a word once in
           inviteUntil.delete(inviter);
