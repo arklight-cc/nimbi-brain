@@ -205,13 +205,13 @@ describe('the voice conversation', () => {
     await s.k.stop();
   });
 
-  it('woken and groggy, worn out: she may not catch what was said, and answers nothing', async () => {
+  it('woken and groggy: she may not catch what was said, and answers nothing', async () => {
     const s = await setup({}, {}, { sleep: { asleep: false, state: 'groggy', energy: () => 0, called: () => true } });
     await s.utter('ねえ、聞いてる？');
-    // σ(-4 + 2·1 + 1.5) = 38% > the dice 0.1
+    // groggy: 30% > the dice 0.1
     expect(s.seen).toHaveLength(0);
     expect(s.heard.at(-1)).toMatchObject({ kind: 'dropped' });
-    expect(s.logs().some((l) => l.startsWith('  did not catch what the owner said') && l.includes('groggy -> 38%'))).toBe(true);
+    expect(s.logs().some((l) => l.startsWith('  did not catch what the owner said') && l.includes('(groggy, 30%)'))).toBe(true);
     await s.k.stop();
   });
 

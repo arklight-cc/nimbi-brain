@@ -551,13 +551,10 @@ export const personaSchema = z
           .strict()
           .default({}),
         /**
-         * Missing what was said (2026-11-26, the owner): she did not catch it, so she answers nothing and it is not in
-         * her conversation. σ(bias + overlap·(share of time two or more talked) + tired·(1 - energy) + groggy·[woken, groggy]).
+         * Missing what was said, only while woken and groggy (2026-11-26, the owner; awake, staying quiet on purpose is
+         * enough): she did not catch it, so she answers nothing and it is not in her conversation.
          */
-        missChance: z
-          .object({ bias: z.number().default(-4), overlap: z.number().default(3), tired: z.number().default(2), groggy: z.number().default(1.5) })
-          .strict()
-          .default({}),
+        missChance: z.number().min(0).max(1).default(0.3),
       })
       .strict(),
   })

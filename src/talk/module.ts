@@ -304,16 +304,12 @@ export class TalkModule implements NimbiModule {
       if (h && h.voicedMs >= b.minSpeechMs && sl.called(who?.id, `${who ? who.name : 'the owner'} talking to her`)) return false;
       return true;
     };
-    /** Whether she did not catch a line: likelier in a noisy room, tired, or groggy. */
+    /** Whether she did not catch a line: only while woken and groggy. */
     const missed = (who: string): boolean => {
-      const mw = persona.dialogue.missChance;
-      const sl = sleep();
-      const overlap = hearing.room?.().overlap ?? 0;
-      const tired = sl ? 1 - sl.energy() : 0;
-      const groggy = sl?.state === 'groggy';
-      const p = sigmoid(mw.bias + mw.overlap * overlap + mw.tired * tired + (groggy ? mw.groggy : 0));
+      if (sleep()?.state !== 'groggy') return false;
+      const p = persona.dialogue.missChance;
       if (this.random() >= p) return false;
-      say(`  did not catch what ${who} said (talk over each other ${Math.round(overlap * 100)}%, tired ${Math.round(tired * 100)}%${groggy ? ', groggy' : ''} -> ${Math.round(p * 100)}%)`);
+      say(`  did not catch what ${who} said (groggy, ${Math.round(p * 100)}%)`);
       return true;
     };
     bus.on('hear.end', async (h) => {
