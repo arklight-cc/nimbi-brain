@@ -48,10 +48,14 @@ export const textTalkConfigSchema = z
     /** After a restart, how many of a conversation's last lines come back from the log (it was still going on). */
     recallLines: z.number().int().nonnegative().default(10),
     /**
-     * At most this many sentences in one message of hers (0: no limit): a reply or one more right after, and a message
-     * she starts herself (bringing something up) (2026-11-27, the owner: chat lines are about fifteen characters).
+     * At most this many sentences in one reply of hers, or in one more message right after it (0: no limit)
+     * (2026-11-27, the owner: chat lines are about fifteen characters).
      */
     maxSentences: z.number().int().nonnegative().default(1),
+    /**
+     * At most this many sentences in a message she starts herself (0: no limit): one more when they stop answering,
+     * asking to join a call, and a plan reminder.
+     */
     firstSentences: z.number().int().nonnegative().default(2),
     /** From this many replies on she tends to wind the talk down (chance rising to 1 at perDay). */
     windDownFrom: z.number().int().nonnegative().default(20),
