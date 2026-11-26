@@ -178,15 +178,25 @@ export const personaSchema = z
       .strict()
       .optional(),
     /**
-     * Sleep and energy (sleep.ts, 2026-11-26, the owner). Energy stays near full for a while after she wakes, then
-     * falls at a fair speed: E = 1 / (1 + e^((hours awake - fullHours) / softHours)). Asleep, she answers nothing;
-     * called while asleep, she wakes with chance σ(bias + closeness·stage + calls·(times called in 10 minutes - 1)),
-     * groggy, and dozes off again after dozeMinutes. The notes go with replies (how she takes it is hers).
+     * Sleep and energy (sleep.ts, 2026-11-26, the owner). Energy is two things together, as in people: how long she
+     * has been up, and her body clock (sleepier near and in her night, from her bedtime B for `hours`), lifted by fun:
+     *   E = σ((fullHours - hours awake) / softHours - night.depth·N + fun·L)
+     *   N = σ((d + night.lead) / night.soft) · σ((hours - d) / night.soft), d = hours since B (-12 to 12)
+     * (L: how lively the talk is). She chooses when to go to bed (sleep in the header); worn out she dozes off.
+     * Her bedtime moves towards when she actually fell asleep (shift.rate of the difference, at most shift.max hours a
+     * night), and back towards the usual hours by shift.back hours a day: staying up late takes days to undo.
+     * Asleep, she answers nothing; called while asleep, she wakes with chance σ(bias + closeness·stage + calls·(times
+     * called in 10 minutes - 1)), groggy, and dozes off again after dozeMinutes. Notes go with replies.
      */
     sleep: z
       .object({
-        fullHours: z.number().positive().default(14),
+        fullHours: z.number().positive().default(16),
         softHours: z.number().positive().default(1.5),
+        night: z.object({ depth: z.number().nonnegative().default(1.5), lead: z.number().default(1.5), soft: z.number().positive().default(0.8) }).strict().default({}),
+        fun: z.number().nonnegative().default(1.5),
+        shift: z.object({ rate: z.number().min(0).max(1).default(0.6), max: z.number().nonnegative().default(2), back: z.number().nonnegative().default(1) }).strict().default({}),
+        /** Near her bedtime or very sleepy: she may go to bed (sleep at the end of the header). */
+        bedNote: z.string().default(''),
         /** Below these: she is told she is tired / very sleepy; below exhausted she dozes off even in a call. */
         tiredAt: z.number().min(0).max(1).default(0.5),
         sleepyAt: z.number().min(0).max(1).default(0.25),

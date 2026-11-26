@@ -5,7 +5,7 @@ lang = "ja"
 moves = ["react", "tease", "spar", "deflate", "celebrate"]
 moods = ["neutral", "smug", "happy"]
 waits = ["short", "normal", "long", "none"]
-acts = ["join", "bye"]
+acts = ["join", "bye", "sleep"]
 defaultMove = "react"
 defaultMood = "neutral"
 
@@ -92,6 +92,7 @@ topics = true
 waitBase = 1.6
 
 [sleep]
+bedNote = "寝る時間。"
 tiredNote = "疲れた。"
 sleepyNote = "眠い。"
 wokeNote = "{hours}時間寝た。"

@@ -17,7 +17,6 @@ import { describeNow } from './dialogue/dialogue.ts';
 import { sigmoid } from './liveliness.ts';
 import type { Plan } from './memory/extract.ts';
 import type { Persona } from './persona.ts';
-import { inHours } from './presence.ts';
 import { fill } from './text.ts';
 
 export const sleepConfigSchema = z
@@ -31,6 +30,8 @@ export const sleepConfigSchema = z
     /** Without enough of the owner's lines to tell (fewer than this), this window. */
     defaultWindow: z.tuple([z.number().min(0).max(24), z.number().min(0).max(24)]).default([2, 10]),
     minLines: z.number().int().nonnegative().default(40),
+    /** In her night with nobody talking to her this long (minutes), she goes to bed by herself. */
+    idleMinutes: z.number().nonnegative().default(20),
   })
   .strict();
 export type SleepConfig = z.output<typeof sleepConfigSchema>;
@@ -60,8 +61,31 @@ declare module '@arklight/nimbi-kernel' {
 type Weights = NonNullable<Persona['sleep']>;
 const HOUR = 3_600_000;
 
-/** Energy after hours awake: near full until about fullHours - 2·softHours, then falling. */
-export const energyAfter = (w: Weights, hoursAwake: number) => 1 / (1 + Math.exp((hoursAwake - w.fullHours) / w.softHours));
+/** Hours from a bedtime to a time of day, -12 to 12 (negative: before it). */
+export const sinceBedtime = (hourOfDay: number, bedtime: number) => ((((hourOfDay - bedtime + 12) % 24) + 24) % 24) - 12;
+
+/** Her body clock's pull to sleep, 0 to 1: rising from lead hours before her bedtime, low again once her night is over. */
+export const nightPull = (w: Weights, d: number, hours: number) => sigmoid((d + w.night.lead) / w.night.soft) * sigmoid((hours - d) / w.night.soft);
+
+/**
+ * Energy: how long she has been up, her body clock, and fun.
+ * awake: hours awake; d: hours since her bedtime (sinceBedtime); lively: how lively the talk is (0 to 1).
+ */
+export function energyOf(w: Weights, o: { awake: number; d: number; hours: number; lively?: number }): number {
+  return sigmoid((w.fullHours - o.awake) / w.softHours - w.night.depth * nightPull(w, o.d, o.hours) + w.fun * (o.lively ?? 0));
+}
+
+/** Her bedtime after falling asleep at `fell` (hour of day): moved towards it by rate, at most max hours. */
+export function shiftBedtime(w: Weights, bedtime: number, fell: number): number {
+  const d = sinceBedtime(fell, bedtime);
+  return (((bedtime + Math.max(-w.shift.max, Math.min(w.shift.max, d * w.shift.rate))) % 24) + 24) % 24;
+}
+
+/** Her bedtime after a day: back towards the usual by at most back hours. */
+export function settleBedtime(w: Weights, bedtime: number, usual: number): number {
+  const d = sinceBedtime(usual, bedtime);
+  return (((bedtime + Math.max(-w.shift.back, Math.min(w.shift.back, d))) % 24) + 24) % 24;
+}
 
 /** The chance she wakes when called: σ(bias + closeness·stage + calls·(times called - 1)). */
 export const wakeChance = (w: Weights, stage: number, calls: number) => sigmoid(w.wake.bias + w.wake.closeness * stage + w.wake.calls * Math.max(0, calls - 1));
@@ -85,14 +109,15 @@ export function quietestHours(times: readonly number[], hours: number): [number,
   return [best, (best + n) % 24];
 }
 
-type Kept = { state: SleepState; sleepStart: number; awakeSince: number; dozeAt: number };
+/** bedtime: her body clock's bedtime (hour of day, may be fractional); null: the usual one. */
+type Kept = { state: SleepState; sleepStart: number; awakeSince: number; dozeAt: number; bedtime: number | null };
 
 export class SleepModule implements NimbiModule {
   readonly id = 'brain.sleep';
   readonly configSection = 'sleep';
   readonly provides = ['sleep'];
   readonly needs = ['persona'];
-  readonly wants = ['memory', 'status', 'voice', 'talk', 'textAsk'];
+  readonly wants = ['memory', 'status', 'voice', 'talk', 'textAsk', 'liveliness', 'presence'];
   private timer: ReturnType<typeof setInterval> | null = null;
   private readonly now: () => number;
   private readonly random: () => number;
@@ -120,7 +145,7 @@ export class SleepModule implements NimbiModule {
 
     // ---- the state, kept in a file (a restart does not wake her) ----
     const path = join(ctx.dataDir, 'sleep.json');
-    let st: Kept = { state: 'awake', sleepStart: 0, awakeSince: now(), dozeAt: 0 };
+    let st: Kept = { state: 'awake', sleepStart: 0, awakeSince: now(), dozeAt: 0, bedtime: null };
     try {
       if (existsSync(path)) st = { ...st, ...(JSON.parse(readFileSync(path, 'utf8')) as Partial<Kept>) };
     } catch {
@@ -142,18 +167,34 @@ export class SleepModule implements NimbiModule {
       log(`${{ awake: 'awake', asleep: 'asleep', groggy: 'woken, groggy', dozing: 'dozing off' }[state]} (${why})`);
       ctx.bus.emit('brain.sleep', { state, why });
     };
-    const energy = () => {
-      const e = energyAfter(w, (now() - st.awakeSince) / HOUR);
-      return st.state === 'groggy' ? Math.min(e, w.sleepyAt) : st.state === 'awake' ? e : 0;
-    };
-
-    // ---- when she sleeps: the owner's quietest hours, or the config's ----
-    const windowNow = (): [number, number] => {
+    // ---- her usual hours (the owner's quietest, or the config's), and her body clock's bedtime ----
+    const usualWindow = (): [number, number] => {
       if (cfg.window) return cfg.window;
       const m = memory();
       const times = m?.log?.spokeTimes(m.settings.ownerId, now() - 14 * 24 * HOUR, true) ?? [];
       return times.length >= cfg.minLines ? quietestHours(times, cfg.hours) : cfg.defaultWindow;
     };
+    const bedtime = () => st.bedtime ?? usualWindow()[0];
+    const hourOf = (t: number) => {
+      const d = new Date(t);
+      return d.getHours() + d.getMinutes() / 60;
+    };
+    /** Hours since her bedtime now (-12 to 12). */
+    const sinceBed = () => sinceBedtime(hourOf(now()), bedtime());
+    const lively = () => (inCall() && ctx.services.has('liveliness') ? ctx.services.get('liveliness').value : 0);
+    const energy = () => {
+      const e = energyOf(w, { awake: (now() - st.awakeSince) / HOUR, d: sinceBed(), hours: cfg.hours, lively: lively() });
+      return st.state === 'groggy' ? Math.min(e, w.sleepyAt) : st.state === 'awake' ? e : 0;
+    };
+    const fmt = (h: number) => `${Math.floor(h)}:${String(Math.round((h % 1) * 60)).padStart(2, '0')}`;
+    /** The last time someone talked with her (her night alone: she goes to bed by herself). */
+    let lastTalkAt = now();
+    ctx.bus.on('brain.heard', () => {
+      lastTalkAt = now();
+    });
+    ctx.bus.on('brain.said', () => {
+      lastTalkAt = now();
+    });
     const plans = (): Plan[] => (memory()?.plans() ?? []).filter((p) => !p.dayOnly);
     const nextPlan = () => plans().find((p) => p.at > now());
     const wakeAt = () => {
@@ -161,13 +202,18 @@ export class SleepModule implements NimbiModule {
       const p = plans().find((q) => q.at > st.sleepStart);
       return p && p.at - 15 * 60_000 < rested ? Math.max(st.sleepStart + HOUR, p.at - 15 * 60_000) : rested;
     };
-    const fallAsleep = (why: string) => {
+    const fallAsleep = (why: string, state: 'asleep' | 'dozing' = 'asleep') => {
       st.sleepStart = now();
-      set('asleep', why);
+      // her body clock moves towards when she actually fell asleep (late nights shift it)
+      const before = bedtime();
+      st.bedtime = shiftBedtime(w, before, hourOf(now()));
+      set(state, `${why}; her bedtime ${fmt(before)} -> ${fmt(st.bedtime)}`);
     };
     const wake = (why: string) => {
       const slept = (now() - st.sleepStart) / HOUR;
       st.awakeSince = now();
+      // and back towards her usual hours, a little each day
+      st.bedtime = settleBedtime(w, bedtime(), usualWindow()[0]);
       wokeNote = w.wokeNote ? fill(w.wokeNote, { hours: Math.max(1, Math.round(slept)) }) : '';
       set('awake', why);
     };
@@ -179,19 +225,13 @@ export class SleepModule implements NimbiModule {
       remind(t);
       if (st.state === 'awake') {
         const e = energy();
-        const win = windowNow();
         // a promise within the hour, or under way (its first hour): she stays up for it
         const planSoon = plans().some((p) => p.at - t < HOUR && t - p.at < HOUR);
-        const night = inHours(new Date(t).getHours(), win);
-        if (e < w.exhaustedAt) {
-          if (inCall()) {
-            st.sleepStart = t;
-            return set('dozing', `worn out in a call (energy ${Math.round(e * 100)}%)`);
-          }
-          return fallAsleep(`worn out (energy ${Math.round(e * 100)}%)`);
-        }
-        // her hours: asleep once nothing is going on (not in a call; a promise soon keeps her up)
-        if (night && !planSoon && !inCall()) return fallAsleep(`her sleeping hours ${win[0]}:00-${win[1]}:00`);
+        const d = sinceBed();
+        const night = d >= 0 && d < cfg.hours;
+        if (e < w.exhaustedAt && !planSoon) return fallAsleep(`worn out${inCall() ? ' in a call' : ''} (energy ${Math.round(e * 100)}%)`, inCall() ? 'dozing' : 'asleep');
+        // her night, and nobody has talked with her for a while (not in a call): she goes to bed by herself
+        if (night && !planSoon && !inCall() && t - lastTalkAt >= cfg.idleMinutes * 60_000) return fallAsleep(`her night (bedtime ${fmt(bedtime())}), nobody around`);
       } else if (st.state === 'groggy') {
         if (t >= st.dozeAt) set(inCall() ? 'dozing' : 'asleep', 'dozed off again after being woken');
       } else {
@@ -249,6 +289,9 @@ export class SleepModule implements NimbiModule {
         const e = energy();
         if (e < w.sleepyAt) n += w.sleepyNote;
         else if (e < w.tiredAt) n += w.tiredNote;
+        // near or past her bedtime, or very sleepy: she may go to bed (she decides when)
+        const d = sinceBed();
+        if (w.bedNote && ((d >= -1 && d < cfg.hours) || e < w.sleepyAt)) n += w.bedNote;
       }
       const mine = (memory()?.plans(listener ?? memory()?.settings.ownerId) ?? []).filter((p) => p.at > now());
       if (mine.length && w.plansNote) n += fill(w.plansNote, { plans: mine.slice(0, 3).map((p) => fill(w.planLine, { when: describeNow(new Date(p.at), lang), what: p.what })).join(lang.memory?.listSep ?? ', ') });
@@ -266,6 +309,17 @@ export class SleepModule implements NimbiModule {
       });
     }
     void settings;
+
+    // she went to bed (sleep at the end of the header): after her line, out of the call if she is in one, and asleep
+    ctx.bus.on('brain.said', (e) => {
+      if (e.act !== 'sleep' || st.state !== 'awake') return;
+      const go = () => {
+        if (inCall() && ctx.services.has('presence')) ctx.services.get('presence').leave('she went to bed');
+        fallAsleep('she said good night and went to bed');
+      };
+      if (e.via === 'voice') setTimeout(go, 1500).unref?.();
+      else go();
+    });
 
     ctx.services.provide('sleep', {
       get state() {
@@ -293,8 +347,8 @@ export class SleepModule implements NimbiModule {
       run: ({ args, out }) => {
         if (args[0] === 'now') fallAsleep('the sleep command');
         else if (args[0] === 'wake') wake('the sleep command');
-        const win = windowNow();
-        out(`${st.state}; energy ${Math.round(energy() * 100)}% (awake ${((now() - st.awakeSince) / HOUR).toFixed(1)} h); sleeps ${win[0]}:00-${win[1]}:00${st.state === 'asleep' || st.state === 'dozing' ? `; wakes at ${new Date(wakeAt()).toLocaleTimeString()}` : ''}`);
+        const u = usualWindow();
+        out(`${st.state}; energy ${Math.round(energy() * 100)}% (awake ${((now() - st.awakeSince) / HOUR).toFixed(1)} h); her bedtime now ${fmt(bedtime())} (usually ${u[0]}:00), ${cfg.hours} h${st.state === 'asleep' || st.state === 'dozing' ? `; wakes at ${new Date(wakeAt()).toLocaleTimeString()}` : ''}`);
         const p = nextPlan();
         if (p) out(`next promise: "${p.what}" at ${new Date(p.at).toLocaleString()}`);
       },
@@ -309,7 +363,7 @@ export class SleepModule implements NimbiModule {
         for (const p of all) out(`${new Date(p.at).toLocaleString()}${p.dayOnly ? ' (the day)' : ''}: "${p.what}" with ${p.with}`);
       },
     });
-    log(`sleeping ${cfg.hours} h a day (${cfg.window ? `${cfg.window[0]}:00-${cfg.window[1]}:00` : 'in the hours the owner is usually quietest'}); now ${st.state}`);
+    log(`sleeping ${cfg.hours} h a day (usually from ${usualWindow()[0]}:00${cfg.window ? '' : ', the owner\'s quietest hours'}; her bedtime now ${fmt(bedtime())}); now ${st.state}`);
   }
 
   async stop(): Promise<void> {

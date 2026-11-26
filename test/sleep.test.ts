@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Kernel, type NimbiModule } from '@arklight/nimbi-kernel';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { energyAfter, loadPersona, PersonaModule, planTime, quietestHours, SleepModule, wakeChance, type ContextSource, type Plan } from '../src/index.ts';
+import { energyOf, loadPersona, PersonaModule, planTime, quietestHours, settleBedtime, shiftBedtime, sinceBedtime, SleepModule, wakeChance, type ContextSource, type Plan } from '../src/index.ts';
 
 const fixtures = join('test', 'fixtures');
 const w = loadPersona(join(fixtures, 'persona-ja')).sleep!;
@@ -11,8 +11,21 @@ const provider = (id: string, impl: unknown): NimbiModule => ({ id, provides: [i
 const HOUR = 3_600_000;
 
 describe('energy, waking, and her hours', () => {
-  it('energy stays up for a while, then falls at a fair speed', () => {
-    expect([8, 10, 12, 14, 16, 18].map((h) => Math.round(energyAfter(w, h) * 100))).toEqual([98, 94, 79, 50, 21, 6]);
+  it('energy: up through the day, falling near her bedtime (hours awake and her body clock); fun keeps her up', () => {
+    // a usual day: up at 10, bedtime 2
+    const at = (h: number, lively = 0) => Math.round(energyOf(w, { awake: (h - 10 + 24) % 24, d: sinceBedtime(h, 2), hours: 8, lively }) * 100);
+    expect([18, 22, 0, 1, 2, 3, 4].map((h) => at(h))).toEqual([100, 93, 69, 42, 21, 11, 6]);
+    expect(at(4, 0.8)).toBe(17); // a lively talk at 4: not worn out yet
+  });
+  it('a late night moves her bedtime, and it takes days to come back', () => {
+    // asleep at 5 instead of 2: 60% of 3 h -> 3:48; then back an hour a day
+    const late = shiftBedtime(w, 2, 5);
+    expect(late).toBeCloseTo(3.8);
+    expect(settleBedtime(w, late, 2)).toBeCloseTo(2.8);
+    expect(settleBedtime(w, settleBedtime(w, late, 2), 2)).toBeCloseTo(2);
+    expect(shiftBedtime(w, 2, 9)).toBeCloseTo(4); // at most 2 h a night
+    expect(sinceBedtime(1, 23)).toBe(2);
+    expect(sinceBedtime(22, 2)).toBe(-4);
   });
   it('called while asleep: likelier the closer they are and the more often', () => {
     expect([wakeChance(w, 0, 1), wakeChance(w, 0, 3), wakeChance(w, 3, 1), wakeChance(w, 3, 3)].map((p) => Math.round(p * 100))).toEqual([5, 20, 35, 73]);
@@ -83,7 +96,7 @@ describe('sleeping', () => {
 
     const close = setup({ stage: 3 });
     await close.k.start();
-    await vi.advanceTimersByTimeAsync(60_000); // 4:02 (the far one moved the clock)
+    await vi.advanceTimersByTimeAsync(21 * 60_000); // 2:22 (the far one moved the clock): her night, nobody for 20 min
     expect(close.sleep().asleep).toBe(true);
     expect(close.sleep().called()).toBe(false); // 35%
     expect(close.sleep().called()).toBe(true); // 55%
@@ -116,11 +129,26 @@ describe('sleeping', () => {
     await p.k.start();
     await vi.advanceTimersByTimeAsync(10 * HOUR); // 8:00, awake since 22:00: 10 h, in her hours but in a call
     expect(p.sleep().state).toBe('awake');
-    await vi.advanceTimersByTimeAsync(8 * HOUR); // 18 h awake: worn out
+    await vi.advanceTimersByTimeAsync(10 * HOUR); // 18:00, 20 h awake: worn out (7%)
     expect(p.sleep().state).toBe('dozing');
     p.s.channel = null;
     await vi.advanceTimersByTimeAsync(60_000);
     expect(p.sleep().state).toBe('asleep');
+    await p.k.stop();
+  });
+
+  it('she goes to bed when she says so (sleep in the header); near her bedtime replies are told she may', async () => {
+    const p = setup();
+    await p.k.start();
+    await vi.advanceTimersByTimeAsync(3 * HOUR + 10 * 60_000); // 1:10, within an hour of her bedtime
+    p.k.bus.emit('brain.heard', { kind: 'turn', text: 'まだ起きてる？', durationMs: 0, duringSpeech: false, laughed: false, via: 'text' });
+    expect((await p.contexts[0]!('x'))?.note).toContain('寝る時間。');
+    p.k.bus.emit('brain.said', { said: 'もう寝るね、おやすみ', proactive: false, act: 'sleep', via: 'text' });
+    expect(p.sleep().asleep).toBe(true);
+    // asleep at 1:10 instead of 2: her bedtime moves 60% of the way, to 1:30
+    const out: string[] = [];
+    await p.k.commands.exec('sleep', { permissions: new Set(['control'] as const) }, { out: (l) => out.push(l), err: () => {} });
+    expect(out[0]).toContain('her bedtime now 1:30 (usually 2:00)');
     await p.k.stop();
   });
 });
