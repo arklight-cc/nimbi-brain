@@ -304,6 +304,18 @@ export class TalkModule implements NimbiModule {
       if (h && h.voicedMs >= b.minSpeechMs && sl.called(who?.id, `${who ? who.name : 'the owner'} talking to her`)) return false;
       return true;
     };
+    /** Whether she did not catch a line: likelier in a noisy room, tired, or groggy. */
+    const missed = (who: string): boolean => {
+      const mw = persona.dialogue.missChance;
+      const sl = sleep();
+      const overlap = hearing.room?.().overlap ?? 0;
+      const tired = sl ? 1 - sl.energy() : 0;
+      const groggy = sl?.state === 'groggy';
+      const p = sigmoid(mw.bias + mw.overlap * overlap + mw.tired * tired + (groggy ? mw.groggy : 0));
+      if (this.random() >= p) return false;
+      say(`  did not catch what ${who} said (talk over each other ${Math.round(overlap * 100)}%, tired ${Math.round(tired * 100)}%${groggy ? ', groggy' : ''} -> ${Math.round(p * 100)}%)`);
+      return true;
+    };
     bus.on('hear.end', async (h) => {
       const u = ended.get(h.id) ?? { duringSpeech: false, endWall: 0, early: null };
       ended.delete(h.id);
@@ -362,7 +374,9 @@ export class TalkModule implements NimbiModule {
         if (u.duringSpeech || talker.busy || speech.playing) tone.laughedWhileSpeaking = true;
         else if (!text.trim()) talker.hear(persona.dialogue.laughed);
       }
-      if (text.trim()) {
+      // she may not catch it: noisy, tired, or groggy (2026-11-26, the owner)
+      const miss = kind === 'turn' && !!text.trim() && missed('the owner');
+      if (text.trim() && !miss) {
         if (kind === 'turn') {
           tone.note = laugh ? persona.dialogue.laughing : '';
           talker.hear(text);
@@ -370,7 +384,7 @@ export class TalkModule implements NimbiModule {
         // a backchannel while she talks passes; said while she is quiet, she answers so the talk goes on
         else if (kind === 'backchannel' && !u.duringSpeech && !talker.busy && !speech.playing) talker.hear(text);
       }
-      done(ignored ? 'dropped' : kind, text, h.durationMs, u.duringSpeech, laugh);
+      done(ignored || miss ? 'dropped' : kind, text, h.durationMs, u.duringSpeech, laugh);
       // a sound with no words to answer (a cough, a sneeze): she may react
       if (kind !== 'turn' && !u.duringSpeech) reactToSound(h.tags?.event);
     });
@@ -393,6 +407,7 @@ export class TalkModule implements NimbiModule {
       say(`${h.name} (${kind}, ${Math.round(h.durationMs)}ms, voice ${h.avgDb.toFixed(0)}dB) "${text}"${laugh ? ' [laughing]' : ''}${kind === 'turn' && !free ? ' (into the conversation)' : kind !== 'turn' ? ' (let pass)' : ''}`);
       memory?.heard({ text, kind, source: 'voice', durationMs: h.durationMs, speakerId: h.userId, name: h.name, voice: { emotion: h.tags?.emotion, event: h.tags?.event } });
       if (kind === 'backchannel') return;
+      if (missed(h.name)) return;
       const line = mark(h.name, text);
       if (free) talker.hear(line);
       else dialogue.push({ role: 'user', text: line });

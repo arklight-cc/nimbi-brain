@@ -135,7 +135,7 @@ function fakeLlm(replies: Record<string, string>, seen: LlmRequest[]): LlmProvid
 
 const provider = (id: string, impl: unknown): NimbiModule => ({ id, provides: [id], needs: [], start: async (ctx) => ctx.services.provide(id as never, impl as never), stop: async () => {} });
 
-async function setup(replies: Record<string, string> = {}, talk: Record<string, unknown> = {}, o: { memory?: boolean; tts?: unknown } = {}) {
+async function setup(replies: Record<string, string> = {}, talk: Record<string, unknown> = {}, o: { memory?: boolean; tts?: unknown; sleep?: unknown } = {}) {
   let t = 0;
   const now = () => t;
   const sp = fakeSpeech();
@@ -149,6 +149,7 @@ async function setup(replies: Record<string, string> = {}, talk: Record<string, 
   k.add(new PersonaModule(), new MoodModule(), new TalkModule({ now, random: () => 0.1 }), provider('speech', sp.speech), provider('hearing', he.hearing), provider('llm', { forRole: () => llm }));
   if (o.memory) k.add(new MemoryModule());
   if (o.tts) k.add(provider('tts', o.tts));
+  if (o.sleep) k.add(provider('sleep', o.sleep));
   await k.start();
   let id = 0;
   /** The owner says something: start, stop, end (quick text; accurate text if different). */
@@ -201,6 +202,16 @@ describe('the voice conversation', () => {
     await s.utter('ゲーム楽しい');
     expect(s.seen[2]!.messages.map((m) => m.text).join('\n')).toContain('［たなか］ぼくもやってた');
     expect(s.logs().some((l) => l.startsWith('たなか (turn') && l.endsWith('(into the conversation)'))).toBe(true);
+    await s.k.stop();
+  });
+
+  it('woken and groggy, worn out: she may not catch what was said, and answers nothing', async () => {
+    const s = await setup({}, {}, { sleep: { asleep: false, state: 'groggy', energy: () => 0, called: () => true } });
+    await s.utter('ねえ、聞いてる？');
+    // σ(-4 + 2·1 + 1.5) = 38% > the dice 0.1
+    expect(s.seen).toHaveLength(0);
+    expect(s.heard.at(-1)).toMatchObject({ kind: 'dropped' });
+    expect(s.logs().some((l) => l.startsWith('  did not catch what the owner said') && l.includes('groggy -> 38%'))).toBe(true);
     await s.k.stop();
   });
 
