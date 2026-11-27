@@ -9,11 +9,11 @@ export const bargeInSchema = z
      */
     talkOverMood: z.number().min(0).default(0.7),
     /**
-     * Sounds whose voiced part is shorter than this are not utterances (breath, noise heard as "あ?").
-     * A short "待って" (about 0.4 s voiced) must stay above it.
+     * While she is asleep, a sound shorter than this (voiced) does not count as calling her (breath, noise).
+     * Awake, short sounds are no longer dropped for being short (2026-11-28): what they say decides.
      */
     minSpeechMs: z.number().int().nonnegative().default(300),
-    /** A short sound this loud (peak dB) is kept anyway (a clear short answer). */
+    /** A sound with no words this loud (peak dB) still counts (a clear sound, not breath). */
     keepShortAboveDb: z.number().min(-100).max(0).default(-12),
     /** Quick transcripts this early (ms from when watching began) say little, so they are not used. */
     minPartialMs: z.number().int().nonnegative().default(600),

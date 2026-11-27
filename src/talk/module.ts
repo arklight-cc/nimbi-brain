@@ -321,16 +321,9 @@ export class TalkModule implements NimbiModule {
         return;
       }
       const quick = h.quick;
-      const tooShort = h.voicedMs < b.minSpeechMs;
+      // a short sound is not dropped for being short (2026-11-28, the owner: a quick "うん" was thrown away and
+      // taken as no answer); what it says decides (a sound with no words is noise and passes below)
       const loudEnough = h.peakDb >= b.keepShortAboveDb;
-      if (tooShort && !loudEnough && words.matchStopWord(quick.text).kind !== 'command') {
-        // a short, soft sound (breath, noise): not shown. A clearly loud one stays, and so does a quick "wait"
-        if (u.early) talker.cancelPrepared();
-        apply(judge.speechEnd('', h.durationMs, u.endWall, now()).actions, 'short sound');
-        done('dropped', quick.text, h.durationMs, u.duringSpeech, false);
-        if (!u.duringSpeech) reactToSound(h.tags?.event);
-        return;
-      }
       const end = judge.speechEnd(quick.text, h.durationMs, u.endWall, now());
       apply(end.actions, `"${quick.text}"`);
       let kind: UtteranceKind = end.kind;
@@ -362,7 +355,7 @@ export class TalkModule implements NimbiModule {
         const line = `${h.quiet ? '[quiet] ' : ''}owner (${kind}, ${Math.round(h.durationMs)}ms, voice ${h.avgDb.toFixed(0)}dB) "${text}"${tags ? ` [${tags}]` : ''}`;
         if (kind === 'turn' || kind === 'stop_command') say(`${line} (${h.fromEarly ? 'the early transcript' : `quick "${quick.text}" in ${Math.round(quick.ms)}ms`})`);
         else say(`${line}${u.duringSpeech ? '' : ' (let pass)'}`);
-      }
+      } else say(`  a sound with no words passed (${Math.round(h.voicedMs)}ms voiced, peak ${h.peakDb.toFixed(0)}dB${text ? `, "${text}"` : ''})`);
 
       // laughter: while she talks, it goes into the conversation when she is done; laughter alone while
       // she is quiet gets a reply
@@ -396,7 +389,7 @@ export class TalkModule implements NimbiModule {
       const text = h.text.trim();
       const kind = text ? judge.classify(text, h.durationMs) : 'noise';
       if (kind !== 'turn') reactToSound(h.tags?.event, { id: h.userId, name: h.name });
-      if (!text || (h.voicedMs < b.minSpeechMs && h.peakDb < b.keepShortAboveDb)) return;
+      if (!text) return;
       if (kind === 'noise') return;
       const laugh = laughed({ event: h.tags?.event, text });
       const free = !talker.busy && !talker.preparing && !speech.playing && !hearing.speaking;
