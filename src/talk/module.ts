@@ -26,8 +26,8 @@ export const talkConfigSchema = z
     /** ...when the clause is at least this long. */
     minClauseChars: z.number().int().nonnegative().default(3),
     /** At most this many sentences per reply (0: no limit). 2026-11-20: told "three at most", she wrote 4 to 6 in 11 of 15.
-     * 2026-11-28 (the owner: replies too long; people say one thing a turn): 2. */
-    maxSentences: z.number().int().nonnegative().default(2),
+     * Only a safety net: shortness comes from the prompt (2026-11-28, the owner: no cutting her off while she talks). */
+    maxSentences: z.number().int().nonnegative().default(3),
     /** How much conversation goes to the model as is (characters), and how much is dropped at once when it overflows. */
     historyChars: z.number().int().positive().default(1300),
     historyDropChars: z.number().int().nonnegative().default(300),
