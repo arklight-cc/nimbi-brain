@@ -49,14 +49,15 @@ export const textTalkConfigSchema = z
     recallLines: z.number().int().nonnegative().default(10),
     /**
      * At most this many sentences in one reply of hers, or in one more message right after it (0: no limit)
-     * (2026-11-27, the owner: chat lines are about fifteen characters).
+     * (2026-11-27). 2026-11-28 (the owner): no limit. Leaving the rest unsent leaves what she meant unsaid; shortness
+     * comes from oneNote and firstNote only.
      */
-    maxSentences: z.number().int().nonnegative().default(1),
+    maxSentences: z.number().int().nonnegative().default(0),
     /**
      * At most this many sentences in a message she starts herself (0: no limit): one more when they stop answering,
-     * asking to join a call, and a plan reminder.
+     * asking to join a call, and a plan reminder. No limit, as above.
      */
-    firstSentences: z.number().int().nonnegative().default(2),
+    firstSentences: z.number().int().nonnegative().default(0),
     /** From this many replies on she tends to wind the talk down (chance rising to 1 at perDay). */
     windDownFrom: z.number().int().nonnegative().default(20),
   })
@@ -112,7 +113,7 @@ export async function replyText(dialogue: Dialogue, user: string, o: { context?:
   const parts: string[] = [];
   for await (const ev of dialogue.reply(user, o)) {
     if (ev.type === 'header') header = ev.header;
-    // one message is at most maxSentences sentences (2026-11-27, the owner: they were too long); the rest is not sent
+    // a cap, when set (none by default since 2026-11-28): the rest is not sent
     else if (ev.type === 'sentence' && (!o.maxSentences || parts.length < o.maxSentences)) parts.push(ev.text);
     else if (ev.type === 'done') raw = ev.raw;
   }

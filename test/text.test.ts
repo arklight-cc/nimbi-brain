@@ -373,13 +373,19 @@ describe('talking with others', () => {
     await t.k.stop();
   });
 
-  it('a reply of hers is one sentence; the rest is not sent', async () => {
+  it('a reply of hers is sent whole by default (no cutting); a cap still works when set', async () => {
     const t = setup({ ながい: '⟦react neutral⟧\nひとつめ。ふたつめ。みっつめ。' }, { config: { follow: false } });
     await t.k.start();
     t.msg('ながい話して');
     await vi.advanceTimersByTimeAsync(20_000);
-    expect(t.s.sent[0]).toBe('DM: ひとつめ。');
+    expect(t.s.sent[0]).toBe('DM: ひとつめ。ふたつめ。みっつめ。');
     await t.k.stop();
+    const c = setup({ ながい: '⟦react neutral⟧\nひとつめ。ふたつめ。みっつめ。' }, { config: { follow: false, maxSentences: 1 } });
+    await c.k.start();
+    c.msg('ながい話して');
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(c.s.sent[0]).toBe('DM: ひとつめ。');
+    await c.k.stop();
   });
 
   it('asleep: messages wait, and are read together when she wakes, told she slept', async () => {
