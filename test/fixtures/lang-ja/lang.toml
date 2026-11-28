@@ -73,6 +73,7 @@ trailingOff = ["…", "‥", "..."]
 [phrases]
 farewell = 'おやすみ|またね|bye'
 question = '[？?]'
+vague = 'あれ|この前'
 insist = '本当に|もう寝る'
 smallTalk = 'こんにちは|うん|そう|まあね'
 smallTalkStrip = '[\s、。！？!?]'

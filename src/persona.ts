@@ -478,6 +478,15 @@ export const personaSchema = z
             lineFeeling: z.string(),
             /** A recalled memory holds something someone asked to keep secret: {name} {topics}. */
             secret: z.string().default(''),
+            /**
+             * A line pointing at something without naming it (the language pack's vague): the headings of the last
+             * vagueDays' memories, newest first, at most vagueMax (2026-11-28: such lines found the right memory in 2
+             * of 6 by search). {list}; each {date} {topic}. Empty: not given.
+             */
+            vague: z.string().default(''),
+            vagueLine: z.string().default('{date} {topic}'),
+            vagueDays: z.number().positive().default(30),
+            vagueMax: z.number().int().positive().default(10),
           })
           .strict(),
         /** The diary (texts.diary). */

@@ -83,6 +83,8 @@ export const langSchema = z.object({
       callRequest: regex.optional(),
       /** A line that ends in a question (she waits for an answer, and soon follows it up when none comes). */
       question: regex.optional(),
+      /** Pointing at something talked about before without naming it ("that thing", "the other day"). */
+      vague: regex.optional(),
     })
     .strict()
     .optional(),

@@ -119,13 +119,45 @@ export class RecallModule implements NimbiModule {
       return { memory: block, found, selfKeys, secrets };
     };
 
+    /**
+     * A vague line ("前のあれどうなった？"; the language pack's vague): the headings of the last vagueDays' memories,
+     * newest first (2026-11-28: search found the right one for 2 of 6 such lines; the model can tell from the talk,
+     * or ask). Not memories with something kept secret from this listener.
+     */
+    const r = w.m.recall;
+    const vague = lang.phrases?.vague ? new RegExp(lang.phrases.vague, 'u') : /(?!)/;
+    const vagueHeadings = (listener: string): string => {
+      if (!r.vague) return '';
+      const t = now();
+      const rows = store
+        .memories()
+        .map((m) => {
+          const es = store.eventsByIds(m.eventIds);
+          return { m, at: es.length ? Math.max(...es.map((e) => e.occurred_at)) : 0, secret: es.some((e) => e.secret_of && e.secret_of !== listener) };
+        })
+        .filter((x) => x.at && !x.secret && t - x.at < r.vagueDays * 86_400_000)
+        .sort((a, b) => b.at - a.at)
+        .slice(0, r.vagueMax);
+      if (!rows.length) return '';
+      const date = (at: number) => {
+        const d = new Date(at);
+        return fill(lang.date.monthDay!, { month: d.getMonth() + 1, day: d.getDate() });
+      };
+      return fill(r.vague, { list: rows.map((x) => fill(r.vagueLine, { date: date(x.at), topic: x.m.kind })).join('\n') });
+    };
+
     talk.addContext(async (said) => {
       if (!memory.settings.recall) return undefined;
       const text = strip(said); // speaker marks are not searched
       const t0 = performance.now();
       const mid = memory.midTerm();
-      const { memory: block, found, secrets } = await searchLong(text, mid, undefined, listenerOf(said));
-      log(`  recalled: long-term ${found}, mid-term ${mid.length} events (${Math.round(performance.now() - t0)} ms)`);
+      const listener = listenerOf(said);
+      const { memory: found0, found, secrets } = await searchLong(text, mid, undefined, listener);
+      let block = found0;
+      // pointing at something without naming it: the headings of recent memories, so she can tell which (or ask)
+      const heads = vague.test(text) ? vagueHeadings(listener) : '';
+      if (heads) block = [block, heads].filter(Boolean).join('\n\n');
+      log(`  recalled: long-term ${found}${heads ? ', with recent headings (a vague line)' : ''}, mid-term ${mid.length} events (${Math.round(performance.now() - t0)} ms)`);
       // the diary: the last week, and days the question names
       return { earlier: earlierBlock(w, mid) || undefined, memory: block || undefined, memoryAt: 'system', diary: memory.diaryFor(text) || undefined, relation: memory.closenessFor(said), secrets };
     });

@@ -249,7 +249,9 @@
       "line": "- {hour}時{minute}分ごろ: {summary}{details}{feeling}",
       "lineDetails": "［細部: {details}］",
       "lineFeeling": "［わたしの気持ち: {feeling}］",
-      "secret": "- {topics}は{name}の内緒。"
+      "secret": "- {topics}は{name}の内緒。",
+      "vague": "## 見出し\n{list}",
+      "vagueLine": "- {date} {topic}"
     },
     "diary": {
       "request": "## {day}の通話の記録\n{record}",

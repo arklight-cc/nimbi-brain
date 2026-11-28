@@ -200,6 +200,10 @@ describe('recalling', () => {
       '## 思い出した記録\nなし。この話に当たる記録は見つからなかった。\n- 記録が見つからなくても、日記に書いてあることは覚えていることとして話す。日付で聞かれた（昨日・おととい・〇曜日・〇月〇日・今週）なら、特に日記を見て答える。\n- 日記にも会話にも出てこないことは、覚えているように話さない。知らないと言う。',
     );
     expect(m.logs().some((l) => l === 'organized memory (0 into a story, 2 new stories, new kinds 歯医者, 料理, merged again: 歯医者, 料理)')).toBe(true);
+    // a vague line: the recent memories' headings come too, so she can tell which (or ask)
+    const vague = await m.sources[0]!('この前のどうなった');
+    expect(vague?.memory).toMatch(/## 見出し\n- 11月24日 (歯医者|料理)\n- 11月24日 (歯医者|料理)$/);
+    expect((await m.sources[0]!('きょうは雨'))?.memory).not.toContain('## 見出し');
     await m.k.stop();
   });
 
