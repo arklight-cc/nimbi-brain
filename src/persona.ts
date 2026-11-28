@@ -186,7 +186,8 @@ export const personaSchema = z
      *   N = σ((d + night.lead) / night.soft) · σ((hours - d) / night.soft), d = hours since B (-12 to 12)
      * (L: how lively the talk is). She chooses when to go to bed (sleep in the header); worn out she dozes off.
      * Her bedtime moves towards when she actually fell asleep (shift.rate of the difference, at most shift.max hours a
-     * night), and back towards the usual hours by shift.back hours a day: staying up late takes days to undo.
+     * night), and back towards the usual hours by shift.back hours a day: staying up late takes days to undo. A sleep
+     * more than shift.window hours from her bedtime is a nap and does not move it.
      * Asleep, she answers nothing; called while asleep, she wakes with chance σ(bias + closeness·stage + calls·(times
      * called in 10 minutes - 1)), groggy, and dozes off again after dozeMinutes. Notes go with replies.
      */
@@ -219,7 +220,7 @@ export const personaSchema = z
         softHours: z.number().positive().default(1.5),
         night: z.object({ depth: z.number().nonnegative().default(1.5), lead: z.number().default(1.5), soft: z.number().positive().default(0.8) }).strict().default({}),
         fun: z.number().nonnegative().default(1.5),
-        shift: z.object({ rate: z.number().min(0).max(1).default(0.6), max: z.number().nonnegative().default(2), back: z.number().nonnegative().default(1) }).strict().default({}),
+        shift: z.object({ rate: z.number().min(0).max(1).default(0.6), max: z.number().nonnegative().default(2), back: z.number().nonnegative().default(1), window: z.number().nonnegative().default(4) }).strict().default({}),
         /** Near her bedtime or very sleepy: she may go to bed (sleep at the end of the header). */
         bedNote: z.string().default(''),
         /** Minutes from going to bed to sleep: min + energy·E + stirred·(how far her mood is from its baseline, 0 to 1). */

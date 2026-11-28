@@ -85,9 +85,14 @@ export function energyOf(w: Weights, o: { awake: number; d: number; hours: numbe
   return sigmoid((w.fullHours - o.awake) / w.softHours - w.night.depth * nightPull(w, o.d, o.hours) + w.fun * (o.lively ?? 0));
 }
 
-/** Her bedtime after falling asleep at `fell` (hour of day): moved towards it by rate, at most max hours. */
+/**
+ * Her bedtime after falling asleep at `fell` (hour of day): moved towards it by rate, at most max hours. A sleep more
+ * than shift.window hours from her bedtime is a nap and moves nothing (2026-11-28: naps in the afternoon had moved
+ * it from 21:00 to 14:00, a little each time).
+ */
 export function shiftBedtime(w: Weights, bedtime: number, fell: number): number {
   const d = sinceBedtime(fell, bedtime);
+  if (Math.abs(d) > w.shift.window) return bedtime;
   return (((bedtime + Math.max(-w.shift.max, Math.min(w.shift.max, d * w.shift.rate))) % 24) + 24) % 24;
 }
 
@@ -262,7 +267,7 @@ export class SleepModule implements NimbiModule {
       // her body clock moves towards when she actually fell asleep (late nights shift it)
       const before = bedtime();
       st.bedtime = shiftBedtime(w, before, hourOf(now()));
-      set(state, `${why}; her bedtime ${fmt(before)} -> ${fmt(st.bedtime)}`);
+      set(state, `${why}; ${st.bedtime === before ? `a nap away from her night, her bedtime stays ${fmt(before)}` : `her bedtime ${fmt(before)} -> ${fmt(st.bedtime)}`}`);
     };
     // ---- dreams ----
     /** The dream she remembers (told with the first reply; forgotten after an hour). */
@@ -456,13 +461,19 @@ export class SleepModule implements NimbiModule {
 
     ctx.commands.register({
       name: 'sleep',
-      summary: 'show or change her sleep (sleep now, wake, or show energy and hours)',
-      usage: 'sleep [now | bed | wake]',
+      summary: 'show or change her sleep (sleep now, wake, clock: her body clock back to usual, or show energy and hours)',
+      usage: 'sleep [now | bed | wake | clock]',
       permission: 'control',
       run: ({ args, out }) => {
         if (args[0] === 'now') fallAsleep('the sleep command');
         else if (args[0] === 'bed') goToBed('the sleep command');
         else if (args[0] === 'wake') wake('the sleep command');
+        // her body clock back to the usual hours at once
+        else if (args[0] === 'clock') {
+          st.bedtime = null;
+          keep();
+          log('her body clock back to her usual hours (the sleep command)');
+        }
         const u = usualWindow();
         out(`${st.state}; energy ${Math.round(energy() * 100)}% (awake ${((now() - st.awakeSince) / HOUR).toFixed(1)} h); her bedtime now ${fmt(bedtime())} (usually ${u[0]}:00), ${cfg.hours} h${st.state === 'asleep' || st.state === 'dozing' ? `; wakes at ${new Date(wakeAt()).toLocaleTimeString()}` : ''}`);
         const p = nextPlan();

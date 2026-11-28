@@ -23,7 +23,8 @@ describe('energy, waking, and her hours', () => {
     expect(late).toBeCloseTo(3.8);
     expect(settleBedtime(w, late, 2)).toBeCloseTo(2.8);
     expect(settleBedtime(w, settleBedtime(w, late, 2), 2)).toBeCloseTo(2);
-    expect(shiftBedtime(w, 2, 9)).toBeCloseTo(4); // at most 2 h a night
+    expect(shiftBedtime(w, 2, 6)).toBeCloseTo(4); // at most 2 h a night
+    expect(shiftBedtime(w, 21, 16.8)).toBe(21); // an afternoon nap moves nothing
     expect(sinceBedtime(1, 23)).toBe(2);
     expect(sinceBedtime(22, 2)).toBe(-4);
   });
