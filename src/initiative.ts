@@ -2,7 +2,7 @@
  * Initiative: speaking first in a call when the owner has been quiet.
  *
  * After each reply, a timer by the wait the reply header chose (short, normal, long; none: do not), shorter
- * when the talk is lively. When it runs out and nobody is talking, a judge (the persona's speak-judge.md) says
+ * when the talk is lively. When it runs out and nobody is talking, a judge (the persona's texts.speak-judge) says
  * how natural speaking first is now; with how lively the talk is, closeness, thin answers and unanswered tries
  * that becomes the chance (persona [initiative.chance]). Not now: ask again when the silence has doubled (at
  * most 5 minutes on).
@@ -87,7 +87,7 @@ export async function speakScore(
 ): Promise<number | null> {
   const t = persona.initiative!;
   const judge = persona.texts[judgeName];
-  if (judge === undefined) throw new Error(`the persona has no ${judgeName}.md`);
+  if (judge === undefined) throw new Error(`the persona has no texts.${judgeName}`);
   const text =
     lines
       .slice(-8)

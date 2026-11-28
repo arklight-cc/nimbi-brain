@@ -65,8 +65,8 @@ describe('the persona module', () => {
 
   it('a mood shift for a feeling the persona does not list is an error', () => {
     const dir = mkdtempSync(join(tmpdir(), 'persona-'));
-    const good = readFileSync(join(fixtures, 'persona-ja', 'persona.toml'), 'utf8');
-    writeFileSync(join(dir, 'persona.toml'), good.replace('happy = 0.15 }', 'happy = 0.15, angry = -0.3 }'));
+    const good = JSON.parse(readFileSync(join(fixtures, 'persona-ja', 'persona.json'), 'utf8')) as { mood: { shift: Record<string, number> } };
+    writeFileSync(join(dir, 'persona.json'), JSON.stringify({ ...good, mood: { ...good.mood, shift: { ...good.mood.shift, angry: -0.3 } } }));
     expect(() => loadPersona(dir)).toThrow('persona.mood.shift.angry: is not one of header.moods');
   });
 });

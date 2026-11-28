@@ -1,13 +1,13 @@
 /**
  * The persona (docs/DESIGN.md §4.1): who the character is and every LLM instruction, as data.
- *   <dir>/persona.toml  structured values (what the reply header may contain, phrase habits, short templates)
- *   <dir>/*.md          longer instruction texts, by name (character.md, reply.md, ...)
+ *   <dir>/persona.json  everything in one file (2026-11-28, the owner: one file, the common format, for the GUI later):
+ *                       the structured values (what the reply header may contain, phrase habits, short templates)
+ *                       and, under "texts", the longer instruction texts by name (prompt, extract, ...).
  * Code only assembles these and reads the answers. Adding a mood or a habit is a persona change.
  */
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { basename, join } from 'node:path';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { parseSection, z } from '@arklight/nimbi-kernel';
-import { parse } from 'smol-toml';
 import { livelinessSchema } from './liveliness.ts';
 
 const word = z.string().regex(/^[a-z][a-z0-9_-]*$/, 'lowercase letters, digits, _ and -');
@@ -74,7 +74,7 @@ export const personaSchema = z
           .strict(),
       )
       .default({}),
-    /** Pieces of the persona prompt (prompt.md) that depend on settings. */
+    /** Pieces of the persona prompt (texts.prompt) that depend on settings. */
     prompt: z
       .object({
         named: z.string(),
@@ -89,7 +89,7 @@ export const personaSchema = z
         traitsHeading: z.string(),
       })
       .strict(),
-    /** Speaking first when the owner is quiet (the judge's instruction is speak-judge.md). Needed by initiative. */
+    /** Speaking first when the owner is quiet (the judge's instruction is texts.speak-judge). Needed by initiative. */
     initiative: z
       .object({
         /** One conversation line for the judge: {who} {text}. */
@@ -190,12 +190,12 @@ export const personaSchema = z
      */
     /**
      * Time alone (2026-11-28, the owner): what she did while nobody talked with her, written by the model from
-     * alone.md (only what she can do), real. note goes with the next replies: {did} {ago}.
+     * texts.alone (only what she can do), real. note goes with the next replies: {did} {ago}.
      */
     alone: z
       .object({
         note: z.string(),
-        /** Headings of the material given to alone.md, and the time line ({now}). */
+        /** Headings of the material given to texts.alone, and the time line ({now}). */
         recent: z.string().default('## recent'),
         diary: z.string().default('## diary'),
         before: z.string().default('## before'),
@@ -308,7 +308,7 @@ export const personaSchema = z
       })
       .strict()
       .optional(),
-    /** Talking in text (DMs, channels). The judge for one more message is follow-judge.md. Needed by the text conversation. */
+    /** Talking in text (DMs, channels). The judge for one more message is texts.follow-judge. Needed by the text conversation. */
     text: z
       .object({
         dmNote: z.string(),
@@ -383,7 +383,7 @@ export const personaSchema = z
       })
       .strict()
       .optional(),
-    /** Memory. Longer instructions: extract.md, extract-feeling.md, extract-others.md ({list}). Needed by memory. */
+    /** Memory. Longer instructions: texts.extract, texts.extract-feeling, texts.extract-others ({list}). Needed by memory. */
     memory: z
       .object({
         /** Names in the conversation record given to the memory model. */
@@ -415,7 +415,7 @@ export const personaSchema = z
             factUncovered: z.string(),
           })
           .strict(),
-        /** Organizing: same-story.md, pick-kind.md, assign.md, merge.md. */
+        /** Organizing: texts.same-story, texts.pick-kind, texts.assign, texts.merge. */
         organize: z
           .object({
             details: z.string(),
@@ -472,7 +472,7 @@ export const personaSchema = z
             secret: z.string().default(''),
           })
           .strict(),
-        /** The diary (diary.md). */
+        /** The diary (texts.diary). */
         diary: z
           .object({
             /** {day} {record}. */
@@ -505,7 +505,7 @@ export const personaSchema = z
             rules: z.string(),
           })
           .strict(),
-        /** Closeness (closeness.md) and how she talks at each stage. */
+        /** Closeness (texts.closeness) and how she talks at each stage. */
         closeness: z
           .object({
             /** {name} {stage}. */
@@ -613,26 +613,32 @@ export const personaSchema = z
   });
 
 export type Persona = z.output<typeof personaSchema> & {
-  /** Instruction texts by file name without .md. */
+  /** Instruction texts by name (persona.json "texts"). */
   texts: Record<string, string>;
 };
 
-/** Reads a persona folder. */
+const textsSchema = z.record(z.string(), z.string()).default({});
+
+/** Reads a persona folder: its persona.json. */
 export function loadPersona(dir: string): Persona {
-  const file = join(dir, 'persona.toml');
+  const file = join(dir, 'persona.json');
   if (!existsSync(file)) throw new Error(`no persona at ${file}`);
-  const p = parseSection(personaSchema, parse(readFileSync(file, 'utf8')), 'persona');
-  const texts: Record<string, string> = {};
-  for (const f of readdirSync(dir)) {
-    // a Windows checkout may have CRLF line endings; the texts must be the same everywhere
-    if (f.endsWith('.md')) texts[basename(f, '.md')] = readFileSync(join(dir, f), 'utf8').replace(/\r\n/g, '\n').trim();
+  let raw: unknown;
+  try {
+    raw = JSON.parse(readFileSync(file, 'utf8'));
+  } catch (e) {
+    throw new Error(`${file} is not valid JSON: ${e instanceof Error ? e.message : String(e)}`);
   }
+  const { texts: rawTexts, ...values } = (raw ?? {}) as Record<string, unknown>;
+  const p = parseSection(personaSchema, values, 'persona');
+  // a Windows checkout may have CRLF line endings; the texts must be the same everywhere
+  const texts = Object.fromEntries(Object.entries(parseSection(textsSchema, rawTexts, 'persona.texts')).map(([k, v]) => [k, v.replace(/\r\n/g, '\n').trim()]));
   return { ...p, texts };
 }
 
 /** An instruction text the code needs; a clear error when the persona lacks it. */
 export function textOf(p: Persona, name: string): string {
   const t = p.texts[name];
-  if (t === undefined) throw new Error(`the persona has no ${name}.md`);
+  if (t === undefined) throw new Error(`the persona has no texts.${name}`);
   return t;
 }

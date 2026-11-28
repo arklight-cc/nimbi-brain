@@ -43,22 +43,23 @@ describe('loading a persona and a language pack', () => {
   it('reads the values and the instruction texts', () => {
     expect(persona.header.moods).toContain('smug');
     expect(textOf(persona, 'traits')).toBe('- 明るい。\n- からかう。');
-    expect(() => textOf(persona, 'nope')).toThrow('the persona has no nope.md');
+    expect(() => textOf(persona, 'nope')).toThrow('the persona has no texts.nope');
     expect(lang.code).toBe('ja');
   });
 
   it('says which field is wrong', () => {
     const dir = mkdtempSync(join(tmpdir(), 'persona-'));
-    const good = readFileSync(join('test', 'fixtures', 'persona-ja', 'persona.toml'), 'utf8');
-    writeFileSync(join(dir, 'persona.toml'), good.replace('defaultMove = "react"', 'defaultMove = "wave"'));
+    const good = JSON.parse(readFileSync(join('test', 'fixtures', 'persona-ja', 'persona.json'), 'utf8')) as { header: Record<string, unknown>; texts: Record<string, string> };
+    writeFileSync(join(dir, 'persona.json'), JSON.stringify({ ...good, header: { ...good.header, defaultMove: 'wave' } }));
     expect(() => loadPersona(dir)).toThrow('persona.header.defaultMove: is not one of header.moves');
+    writeFileSync(join(dir, 'persona.json'), '{ "lang": ');
+    expect(() => loadPersona(dir)).toThrow('is not valid JSON');
     expect(() => loadLang(dir)).toThrow('no language pack');
     // a key in the wrong table (TOML puts keys after [sentences] inside it) is an error, not silently ignored
     writeFileSync(join(dir, 'lang.toml'), 'code = "ja"\n[sentences]\nend = "。"\nstops = "。"\nphrase = "。"\nspeakable = []\n');
     expect(() => loadLang(dir)).toThrow('lang.sentences');
     // a Windows checkout may turn line endings into CRLF; the texts must not change
-    writeFileSync(join(dir, 'persona.toml'), good);
-    writeFileSync(join(dir, 'traits.md'), '- 明るい。\r\n- からかう。\r\n');
+    writeFileSync(join(dir, 'persona.json'), JSON.stringify({ ...good, texts: { ...good.texts, traits: '- 明るい。\r\n- からかう。\r\n' } }));
     expect(textOf(loadPersona(dir), 'traits')).toBe('- 明るい。\n- からかう。');
   });
 });

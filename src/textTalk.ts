@@ -5,7 +5,7 @@
  * - A channel: she answers when mentioned, then for channelWindowMinutes to everything the owner says there.
  * - A new message while she is still typing: both are answered as one.
  * - An invitation to a call: the reply decides (join in the header), she joins the owner's call.
- * - The owner stops answering: after the header's wait, a judge (follow-judge.md) scores whether one more
+ * - The owner stops answering: after the header's wait, a judge (texts.follow-judge) scores whether one more
  *   message is natural; at most one, then she waits for them. Not sooner than 1.5 times their usual pace.
  * - Anyone in the server (as far as the driver lets them through; 2026-11-25): a DM with someone, and a
  *   channel, are conversations of their own (the owner's DMs share the call's). Lines of people other than the

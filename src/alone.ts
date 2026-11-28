@@ -1,6 +1,6 @@
 /**
  * Time alone (2026-11-28, decided with the owner): while she is awake and nobody has talked with her for a while
- * (no call, no messages), now and then the model writes what she did in that time, from the persona's alone.md
+ * (no call, no messages), now and then the model writes what she did in that time, from the persona's texts.alone
  * (only what she can really do, as an AI in the computer: think, imagine, read back her diary and memories, plan
  * what to bring up; no going out, no eating). Unlike a dream it really happened: it goes with her next replies
  * (the persona's [alone] note) so she can bring it up, and what she says of it is remembered like anything said.
@@ -56,7 +56,7 @@ export class AloneModule implements NimbiModule {
     const words = persona.alone;
     const prompt = persona.texts.alone;
     if (!cfg.on || !words || !prompt) {
-      ctx.log.info(`no time alone (${!cfg.on ? 'alone.on is off' : !words ? 'the persona has no [alone]' : 'the persona has no alone.md'})`);
+      ctx.log.info(`no time alone (${!cfg.on ? 'alone.on is off' : !words ? 'the persona has no [alone]' : 'the persona has no texts.alone'})`);
       return;
     }
     const now = this.now;
