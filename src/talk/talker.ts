@@ -32,13 +32,6 @@ type Turn = {
   firstSentenceAt?: number;
 };
 
-/** A sentence with something to read aloud (a letter or a digit, in any language); one of only marks is a pause. */
-const CONTENT = /[\p{L}\p{N}]/u;
-/** Marks before the first letter; "…" (or "‥") at the very end, after any other mark. */
-const LEAD = /^[^\p{L}\p{N}]+/u;
-const TRAIL = /[…‥]+$/u;
-const TRAILING_OFF = /[…‥]/u;
-
 /** When the owner's voice ended, and when the end of the utterance was decided. */
 export type HeardTiming = { voiceEndedAt?: number; stopAt?: number };
 
@@ -270,12 +263,7 @@ export class Talker {
     let firstSentence = 0;
     const add = (text: string, move: string, pauseMs?: number) => {
       t.sentences.push({ text });
-      // marks at the very start or end ("……ねえ", "そう？……") are a pause, not something to voice: what is read
-      // loses them, and a leading "…" waits as a trailing one would (what she said keeps them)
-      const lead = text.match(LEAD)?.[0] ?? '';
-      const voiced = text.slice(lead.length).replace(TRAIL, '');
-      const wait = (pauseMs ?? 0) + (TRAILING_OFF.test(lead) ? (this.d.pauseAfter?.('…') ?? 0) : 0);
-      return t.take.add({ text: voiced || text, move, style: this.d.styleOf(text, move), pauseMs: wait || undefined });
+      return t.take.add({ text, move, style: this.d.styleOf(text, move), pauseMs });
     };
 
     try {
@@ -296,12 +284,6 @@ export class Talker {
         } else if (ev.type === 'sentence') {
           // she chose to stay quiet (silent): lines written anyway are not read
           if (t.header?.move === 'silent') continue;
-          // only marks ("……"): a silence, not read aloud (2026-11-28, the owner: the voice made a sound of it). It stays
-          // in what she said, and the next sentence starts after the pause for a trailing "…"
-          if (!CONTENT.test(ev.text)) {
-            t.sentences.push({ text: ev.text });
-            continue;
-          }
           if (!firstSentence) {
             firstSentence = ms();
             t.firstSentenceAt = this.now();
@@ -314,7 +296,6 @@ export class Talker {
           const h = t.header;
           const line = `her (${h?.found ? `${h.move}, ${h.mood}` : 'no header'}) "${t.sentences.map((s) => s.text).join(' / ')}"`;
           if (h?.move === 'silent') this.d.log(`her (silent, ${h.mood}) (listened quietly)`); // no sound, so not waiting for one
-          else if (t.sentences.length && !t.take.lines.length) this.d.log(`${line} (only a pause, nothing read aloud)`);
           else if (t.take.firstAudioAt && !t.take.held) this.d.log(line);
           else t.onFirstAudio.push(() => this.d.log(line));
         }

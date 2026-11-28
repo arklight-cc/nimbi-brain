@@ -241,26 +241,6 @@ describe('the voice conversation', () => {
     await s.k.stop();
   });
 
-  it('a sentence of only marks ("……") is a pause, not read aloud; a reply of only that says nothing', async () => {
-    const s = await setup({ ゲーム: '⟦react neutral⟧\n……。わかった。', しりとり: '⟦react neutral⟧\n……' });
-    await s.utter('ゲームしよう');
-    expect(s.sp.said()).toEqual(['わかった。/react']);
-    s.sp.finish();
-    await flush();
-    await s.utter('しりとりしよう');
-    expect(s.sp.said()).toEqual(['わかった。/react']);
-    expect(s.logs().some((l) => l === 'her (react, neutral) "……" (only a pause, nothing read aloud)')).toBe(true);
-    await s.k.stop();
-  });
-
-  it('marks at the start or end of a sentence ("……ねえ", "映画？……") are not voiced; what she said keeps them', async () => {
-    const s = await setup({ 映画: '⟦react neutral⟧\n……ねえ、映画？……' });
-    await s.utter('映画みた');
-    expect(s.sp.said()).toEqual(['ねえ、映画？/react']);
-    expect(s.logs()).toContain('her (react, neutral) "…… / ねえ、映画？……"');
-    await s.k.stop();
-  });
-
   it('lets a backchannel pass while she talks, and answers one when she is quiet', async () => {
     const s = await setup({ こんにちは: '⟦react neutral⟧\nやっほー、来たね。' });
     await s.utter('うん');
