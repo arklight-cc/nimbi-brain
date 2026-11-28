@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Kernel, type LlmRequest, type NimbiModule } from '@arklight/nimbi-kernel';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { checkChance, contentAfterSmallTalk, mutterChance, usualPace, InitiativeModule, isFarewell, loadLang, loadPersona, PersonaModule, proactiveStyle, speakChance, weakChance, type ContextSource, type ProactiveSource } from '../src/index.ts';
+import { checkChance, contentAfterSmallTalk, mutterChance, pursueWait, usualPace, InitiativeModule, isFarewell, loadLang, loadPersona, PersonaModule, proactiveStyle, speakChance, weakChance, type ContextSource, type ProactiveSource } from '../src/index.ts';
 
 const fixtures = join('test', 'fixtures');
 const persona = loadPersona(join(fixtures, 'persona-ja'));
@@ -288,6 +288,13 @@ describe('the chances', () => {
     expect([m(10, 0), m(60, 0), m(60, 0.8), m(60, 0, true)]).toEqual([23, 41, 24, 9]);
     expect(usualPace([3, 1, 8])).toBe(3);
     expect(usualPace([3, 1])).toBeNull();
+  });
+  it('following up her question: by their time to answer her questions once known, else their usual pace', () => {
+    expect(pursueWait(w, [], [])).toBe(4); // 2 s x 2
+    expect(pursueWait(w, [5], [1, 2, 3])).toBe(4); // too few of those yet: 2 x 2
+    expect(pursueWait(w, [5, 6, 4], [1, 2, 3])).toBeCloseTo(6); // 5 x 1.2
+    expect(pursueWait(w, [20, 25, 30], [])).toBe(10); // at most
+    expect(pursueWait(w, [0.5, 1, 1], [])).toBe(2); // at least
   });
   it('thin answers: 1 - e^(-n / 1.5)', () => {
     expect([0, 1, 2, 3].map((n) => Math.round(weakChance(w, n) * 100))).toEqual([0, 49, 74, 86]);

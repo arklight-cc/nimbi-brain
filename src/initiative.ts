@@ -61,6 +61,16 @@ export function usualPace(samples: readonly number[]): number | null {
   return a[Math.floor(a.length / 2)]!;
 }
 
+/**
+ * How long to wait before following up her question (seconds). Their usual time to answer a question of hers, counted
+ * from the question (not from a follow-up), × pursueAsked; before three of those, their usual time to answer × pursue.
+ */
+export function pursueWait(w: InitiativeChance, asked: readonly number[], all: readonly number[]): number {
+  const a = usualPace(asked);
+  const sec = a !== null ? a * w.pursueAsked : (usualPace(all) ?? w.pursueSec[0]) * w.pursue;
+  return Math.min(w.pursueSec[1], Math.max(w.pursueSec[0], sec));
+}
+
 /** The chance the reply is told the owner's answers are thin. */
 export const weakChance = (w: InitiativeChance, weak: number) => (weak > 0 ? 1 - Math.exp(-weak / w.weakScale) : 0);
 
@@ -169,6 +179,8 @@ export class InitiativeModule implements NimbiModule {
       asked: false,
       /** When her last line ended (to learn how long the owner takes to answer). */
       saidAt: 0,
+      /** When her question ended; kept through her follow-ups, until they speak. */
+      askedAt: 0,
       typingAt: 0,
     };
     // the owner's pace: how long they usually take to answer her (seconds; the last nine, kept in state.db)
@@ -180,6 +192,17 @@ export class InitiativeModule implements NimbiModule {
         ctx.state.set('pace', pace);
       } catch {
         // without it the pace is only learned again
+      }
+    };
+    // how long they take to answer her questions, from the question even when she followed up (the last nine)
+    const keptAsked = ctx.state.get<unknown>('askedPace');
+    let askedPace: number[] = Array.isArray(keptAsked) ? keptAsked.filter((x): x is number => typeof x === 'number') : [];
+    const addAsked = (sec: number) => {
+      askedPace = [...askedPace, Math.round(sec * 10) / 10].slice(-9);
+      try {
+        ctx.state.set('askedPace', askedPace);
+      } catch {
+        // learned again
       }
     };
     const question = phrases.question ? new RegExp(`(?:${phrases.question})\\s*$`, 'u') : null;
@@ -216,7 +239,7 @@ export class InitiativeModule implements NimbiModule {
       // otherwise the header's wait, never shorter than their pace allows (someone who takes their time is not rushed),
       // and longer the closer they are: with someone close, silence is fine
       const sec = pro.asked
-        ? Math.min(w.pursueSec[1], Math.max(w.pursueSec[0], (usual ?? w.pursueSec[0]) * w.pursue)) * jit
+        ? pursueWait(w, askedPace, pace) * jit
         : Math.max(base * Math.max(0.2, w.waitBase - lively()), (usual ?? 0) * w.pace) * (1 + w.comfort * stage()) * 2 ** Math.min(pro.ignored, 3) * jit;
       pro.judged = 0;
       set(() => fire(sec), sec * 1000);
@@ -322,6 +345,8 @@ export class InitiativeModule implements NimbiModule {
     ctx.bus.on('brain.said', (e) => {
       if (e.via !== 'voice') return; // text has its own follow-up
       pro.asked = !!question && !!e.said.trim() && question.test(e.said.trim());
+      // 2026-11-28, the owner: counted from the question, so a follow-up too soon does not make the next one sooner
+      if (pro.asked && !pro.askedAt) pro.askedAt = Date.now();
       pro.saidAt = e.said.trim() ? Date.now() : 0;
       // right after a greeting: soon (they may answer first; then it is a normal reply)
       pro.wait = pro.greeted && e.proactive ? 'short' : e.wait;
@@ -355,6 +380,11 @@ export class InitiativeModule implements NimbiModule {
         if (sec >= 0.2 && sec <= 20) addPace(sec);
         pro.saidAt = 0;
       }
+      if (pro.askedAt) {
+        const sec = (Date.now() - pro.askedAt) / 1000;
+        if (sec >= 0.2 && sec <= 30) addAsked(sec);
+        pro.askedAt = 0;
+      }
       cancel();
     });
     // someone else talking in the call: not now; when they finish, the silence is counted again
@@ -368,6 +398,7 @@ export class InitiativeModule implements NimbiModule {
     // a goodbye is over with the call: in the next one she may speak first again (2026-11-25: silent after /join)
     const callOver = () => {
       cancel();
+      pro.askedAt = 0;
       pro.farewell = false;
       pro.spokeUp = false;
       pro.ignored = 0;

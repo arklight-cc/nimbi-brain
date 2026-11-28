@@ -168,7 +168,9 @@ export const personaSchema = z
             comfort: z.number().nonnegative().default(0.25),
             /** After her question: the wait is their usual time to answer × this, within pursueSec. */
             pursue: z.number().positive().default(2),
-            pursueSec: z.tuple([z.number().positive(), z.number().positive()]).default([2, 6]),
+            /** After her question, once known: their usual time to answer her questions (from the question) × this. */
+            pursueAsked: z.number().positive().default(1.2),
+            pursueSec: z.tuple([z.number().positive(), z.number().positive()]).default([2, 10]),
             waitBase: z.number().positive().default(1.2),
             weakScale: z.number().positive().default(1.5),
           })
