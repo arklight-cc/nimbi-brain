@@ -188,6 +188,21 @@ export const personaSchema = z
      * Asleep, she answers nothing; called while asleep, she wakes with chance σ(bias + closeness·stage + calls·(times
      * called in 10 minutes - 1)), groggy, and dozes off again after dozeMinutes. Notes go with replies.
      */
+    /**
+     * Time alone (2026-11-28, the owner): what she did while nobody talked with her, written by the model from
+     * alone.md (only what she can do), real. note goes with the next replies: {did} {ago}.
+     */
+    alone: z
+      .object({
+        note: z.string(),
+        /** Headings of the material given to alone.md, and the time line ({now}). */
+        recent: z.string().default('## recent'),
+        diary: z.string().default('## diary'),
+        before: z.string().default('## before'),
+        time: z.string().default('{now}'),
+      })
+      .strict()
+      .optional(),
     sleep: z
       .object({
         fullHours: z.number().positive().default(16),

@@ -91,6 +91,9 @@ topics = true
 [initiative.chance]
 waitBase = 1.6
 
+[alone]
+note = "ひとりで（{ago}）: {did}"
+
 [sleep]
 bedNote = "寝る時間。"
 inBedNote = "布団。"
