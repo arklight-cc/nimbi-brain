@@ -4,7 +4,7 @@
  * made from that log in the background: extraction, then vectors and organizing. Both databases have the old bot's
  * tables, so its files open as they are. What goes with a reply is the recall module's (recallModule.ts).
  */
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseSection, z, type EmbedService, type ModuleContext, type NimbiModule } from '@arklight/nimbi-kernel';
 import { speakers } from '../dialogue/dialogue.ts';
@@ -247,27 +247,31 @@ export class MemoryModule implements NimbiModule {
     /** Topic candidates already offered (not offered again). */
     const usedTopics = new Set<string>();
 
-    // promises (2026-11-26): a file next to the databases; past ones are dropped after two days
-    const plansPath = join(ctx.dataDir, 'plans.json');
+    // promises (2026-11-26): in memory.db since 2026-11-28 (they go back with a backup, out with an export);
+    // past ones are dropped after two days. Without the database (memory off) they last until a restart.
+    const plansFile = join(ctx.dataDir, 'plans.json');
     let planList: Plan[] = [];
-    try {
-      if (existsSync(plansPath)) planList = JSON.parse(readFileSync(plansPath, 'utf8')) as Plan[];
-    } catch {
-      planList = [];
-    }
-    const savePlans = () => {
-      planList = planList.filter((p) => p.at > now() - 2 * 86_400_000).sort((a, b) => a.at - b.at);
+    if (this.store && existsSync(plansFile)) {
       try {
-        writeFileSync(plansPath, JSON.stringify(planList));
+        if (!this.store.plans().length) for (const p of JSON.parse(readFileSync(plansFile, 'utf8')) as Plan[]) this.store.addPlan(p);
+        renameSync(plansFile, `${plansFile}.old`);
+        out.info('the promises in plans.json are in memory.db now (the file is plans.json.old)');
+      } catch (e) {
+        out.warn(`could not take over plans.json: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    }
+    const allPlans = (): Plan[] => (this.store ? this.store.plans() : planList);
+    const addPlan = (p: Plan) => {
+      // the same promise said twice (a minute apart, the same what): kept once
+      if (allPlans().some((q) => q.with === p.with && q.what === p.what && Math.abs(q.at - p.at) < 3_600_000)) return;
+      try {
+        if (this.store) {
+          this.store.addPlan(p);
+          this.store.dropPlansBefore(now() - 2 * 86_400_000);
+        } else planList = [...planList, p].filter((q) => q.at > now() - 2 * 86_400_000).sort((a, b) => a.at - b.at);
       } catch (e) {
         out.warn(`cannot keep the promises: ${e instanceof Error ? e.message : String(e)}`);
       }
-    };
-    const addPlan = (p: Plan) => {
-      // the same promise said twice (a minute apart, the same what): kept once
-      if (planList.some((q) => q.with === p.with && q.what === p.what && Math.abs(q.at - p.at) < 3_600_000)) return;
-      planList.push(p);
-      savePlans();
       out.info(`  a promise: "${p.what}" with ${p.with} at ${new Date(p.at).toLocaleString()}${p.dayOnly ? ' (the day only)' : ''}`);
     };
 
@@ -347,7 +351,7 @@ export class MemoryModule implements NimbiModule {
         if (t.ids.length) out.info(`  offering topic candidates (${t.ids.length})`);
         return t.text;
       },
-      plans: (withId) => planList.filter((p) => p.at > now() - 2 * 3_600_000 && (withId === undefined || p.with === withId)),
+      plans: (withId) => allPlans().filter((p) => p.at > now() - 2 * 3_600_000 && (withId === undefined || p.with === withId)),
       addPlan,
     };
     ctx.services.provide('memory', service);

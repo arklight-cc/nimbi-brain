@@ -10,7 +10,6 @@
  * - When they leave the call and do not come back, the call ends (and she leaves, when she was invited).
  * The final call on invitations and goodbyes is the reply's (join and bye in the header); code only adds a note.
  */
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseSection, z, type ModuleContext, type NimbiModule, type VoiceService } from '@arklight/nimbi-kernel';
 import { isFarewell } from './initiative.ts';
@@ -160,20 +159,16 @@ export class PresenceModule implements NimbiModule {
     const someoneThere = () => ownerInCall() || (voice()?.calls().find((c) => c.channelId === here())?.people.length ?? 0) > 0;
 
     // the calls she joined, to know her usual place (2026-11-26, the owner)
-    const placesPath = join(ctx.dataDir, 'places.json');
+    // (kept in state.db; taken over from places.json once)
     type PlaceStat = { name: string; joins: number; lastAt: number };
-    let places: Record<string, PlaceStat> = {};
-    try {
-      if (existsSync(placesPath)) places = JSON.parse(readFileSync(placesPath, 'utf8')) as Record<string, PlaceStat>;
-    } catch {
-      places = {};
-    }
+    const keptPlaces = ctx.state.adopt<Record<string, PlaceStat>>('places', join(ctx.dataDir, 'places.json'));
+    const places: Record<string, PlaceStat> = keptPlaces && typeof keptPlaces === 'object' ? { ...keptPlaces } : {};
     const countPlace = (channelId: string) => {
       const name = voice()?.calls().find((c) => c.channelId === channelId)?.name ?? places[channelId]?.name ?? channelId;
       const p = places[channelId] ?? { name, joins: 0, lastAt: 0 };
       places[channelId] = { name, joins: p.joins + 1, lastAt: Date.now() };
       try {
-        writeFileSync(placesPath, JSON.stringify(places));
+        ctx.state.set('places', places);
       } catch {
         // without it she only forgets her usual place
       }
@@ -187,22 +182,22 @@ export class PresenceModule implements NimbiModule {
     const quiet = () => !hearing.speaking && !talk.busy && !speech.playing;
 
     // a marker that she is in a call: after a restart she joins again only if she was in one (2026-11-20)
-    const marker = join(ctx.dataDir, 'in-call.json');
+    // (kept in state.db; taken over from in-call.json once)
     const writeMarker = (channelId: string) => {
       try {
-        writeFileSync(marker, JSON.stringify({ channelId, at: Date.now() }));
+        ctx.state.set('inCall', { channelId, at: Date.now() });
       } catch {
         // without it she only does not rejoin after a restart
       }
     };
     const readMarker = (): string | null => {
       try {
-        return existsSync(marker) ? ((JSON.parse(readFileSync(marker, 'utf8')) as { channelId?: string }).channelId ?? null) : null;
+        return ctx.state.adopt<{ channelId?: string } | null>('inCall', join(ctx.dataDir, 'in-call.json'))?.channelId ?? null;
       } catch {
         return null;
       }
     };
-    const clearMarker = () => rmSync(marker, { force: true });
+    const clearMarker = () => ctx.state.delete('inCall');
 
     const endCall = (why: string, reason: CallEndReason) => {
       talk.forget();

@@ -11,7 +11,6 @@
  * - After a goodbye from the owner, not until they speak again. Not in an empty call, not while they type.
  * - Thin answers (backchannels only, short sounds, silence) in a row: the more, the likelier the reply is told so.
  */
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseSection, z, type LlmProvider, type ModuleContext, type NimbiModule } from '@arklight/nimbi-kernel';
 import type { Lang } from './lang.ts';
@@ -172,18 +171,13 @@ export class InitiativeModule implements NimbiModule {
       saidAt: 0,
       typingAt: 0,
     };
-    // the owner's pace: how long they usually take to answer her (seconds; the last nine, kept in a file)
-    const pacePath = join(ctx.dataDir, 'pace.json');
-    let pace: number[] = [];
-    try {
-      if (existsSync(pacePath)) pace = (JSON.parse(readFileSync(pacePath, 'utf8')) as number[]).filter((x) => typeof x === 'number');
-    } catch {
-      pace = [];
-    }
+    // the owner's pace: how long they usually take to answer her (seconds; the last nine, kept in state.db)
+    const keptPace = ctx.state.adopt<unknown>('pace', join(ctx.dataDir, 'pace.json'));
+    let pace: number[] = Array.isArray(keptPace) ? keptPace.filter((x): x is number => typeof x === 'number') : [];
     const addPace = (sec: number) => {
       pace = [...pace, Math.round(sec * 10) / 10].slice(-9);
       try {
-        writeFileSync(pacePath, JSON.stringify(pace));
+        ctx.state.set('pace', pace);
       } catch {
         // without it the pace is only learned again
       }

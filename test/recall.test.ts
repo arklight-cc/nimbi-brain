@@ -1,4 +1,4 @@
-import { mkdtempSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Kernel, type LlmJsonRequest, type NimbiModule } from '@arklight/nimbi-kernel';
@@ -36,8 +36,8 @@ const event = (topic: string, from: number, to: number, extra: Record<string, un
   ...extra,
 });
 
-function setup(o: { extraction: (ids: number[]) => unknown; lines?: { id?: number; role: 'user' | 'assistant'; text: string }[]; config?: Record<string, unknown>; relation?: () => Record<string, unknown> }) {
-  const k = new Kernel({ config: { persona: { dir: join(fixtures, 'persona-ja'), langDir: join(fixtures, 'lang-ja') }, memory: { feelings: false, ...o.config } }, dataRoot: mkdtempSync(join(tmpdir(), 'recall-')) });
+function setup(o: { extraction: (ids: number[]) => unknown; lines?: { id?: number; role: 'user' | 'assistant'; text: string }[]; config?: Record<string, unknown>; relation?: () => Record<string, unknown>; dataRoot?: string }) {
+  const k = new Kernel({ config: { persona: { dir: join(fixtures, 'persona-ja'), langDir: join(fixtures, 'lang-ja') }, memory: { feelings: false, ...o.config } }, dataRoot: o.dataRoot ?? mkdtempSync(join(tmpdir(), 'recall-')) });
   const asked: LlmJsonRequest<unknown>[] = [];
   const sources: ContextSource[] = [];
   const proactive: ProactiveSource[] = [];
@@ -94,6 +94,22 @@ describe('recalling', () => {
   });
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it('promises are in memory.db: an old plans.json goes in once and is renamed; new ones are kept with the rest', async () => {
+    const dataRoot = mkdtempSync(join(tmpdir(), 'recall-'));
+    mkdirSync(join(dataRoot, 'brain.memory'), { recursive: true });
+    const at = Date.now() + 3_600_000;
+    writeFileSync(join(dataRoot, 'brain.memory', 'plans.json'), JSON.stringify([{ what: 'ゲーム', with: 'owner', at, dayOnly: false, madeAt: Date.now() }]));
+    const m = setup({ extraction: () => ({ events: [], facts: [], characterFacts: [], closed: [], skipped: [] }), dataRoot });
+    await m.k.start();
+    expect(m.memory().plans().map((p) => p.what)).toEqual(['ゲーム']);
+    expect(existsSync(join(dataRoot, 'brain.memory', 'plans.json'))).toBe(false);
+    expect(existsSync(join(dataRoot, 'brain.memory', 'plans.json.old'))).toBe(true);
+    m.memory().addPlan({ what: '映画', with: 'owner', at: at + 3_600_000, dayOnly: false, madeAt: Date.now() });
+    m.memory().addPlan({ what: '映画', with: 'owner', at: at + 3_600_000, dayOnly: false, madeAt: Date.now() }); // said twice: once
+    expect(m.memory().store!.plans().map((p) => p.what)).toEqual(['ゲーム', '映画']);
+    await m.k.stop();
   });
 
   it('a feeling that stays after a call: given with replies, fading by half a day at a time, and shown to the next look back', async () => {

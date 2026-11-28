@@ -175,7 +175,24 @@ const SCHEMA = [
   `-- A feeling that stays after a call, in her words, and how strong it was then (2026-11-28, the owner); it fades from last_at
    ALTER TABLE relationship ADD COLUMN linger TEXT NOT NULL DEFAULT '';
    ALTER TABLE relationship ADD COLUMN linger_strength REAL NOT NULL DEFAULT 0;`,
+  `-- Promises (2026-11-26; in the database from 2026-11-28, they were plans.json): with whom, what, when
+   CREATE TABLE plans (
+     id        INTEGER PRIMARY KEY AUTOINCREMENT,
+     with_id   TEXT NOT NULL,                   -- the person's id
+     what      TEXT NOT NULL,
+     at        INTEGER NOT NULL,                -- when (ms)
+     day_only  INTEGER NOT NULL,                -- 1: only the day was said (at is noon)
+     made_at   INTEGER NOT NULL
+   );
+   -- What she did alone (2026-11-28; they were alone.json), in her words
+   CREATE TABLE alone (
+     id        INTEGER PRIMARY KEY AUTOINCREMENT,
+     text      TEXT NOT NULL,
+     at        INTEGER NOT NULL
+   );`,
 ];
+
+export type AloneRow = { text: string; at: number };
 
 export type DiaryRow = { day: string; text: string; turnsTo: number; chars: number; builtAt: number };
 
@@ -572,6 +589,35 @@ export class MemoryStore {
         .run(personId, e.score, e.note, e.profile ?? '', e.linger ?? '', e.lingerStrength ?? 0, e.lastAt, now);
       return true;
     });
+  }
+
+  /** Promises, soonest first. */
+  plans(): { what: string; with: string; at: number; dayOnly: boolean; madeAt: number }[] {
+    const rows = this.db.prepare('SELECT with_id, what, at, day_only, made_at FROM plans ORDER BY at, id').all() as Record<string, unknown>[];
+    return rows.map((r) => ({ what: String(r.what), with: String(r.with_id), at: Number(r.at), dayOnly: Number(r.day_only) === 1, madeAt: Number(r.made_at) }));
+  }
+
+  addPlan(p: { what: string; with: string; at: number; dayOnly: boolean; madeAt: number }): void {
+    this.db.prepare('INSERT INTO plans (with_id, what, at, day_only, made_at) VALUES (?, ?, ?, ?, ?)').run(p.with, p.what, p.at, p.dayOnly ? 1 : 0, p.madeAt);
+  }
+
+  /** Drops promises whose time was before this. */
+  dropPlansBefore(at: number): void {
+    this.db.prepare('DELETE FROM plans WHERE at < ?').run(at);
+  }
+
+  /** What she did alone, oldest first. */
+  alone(): AloneRow[] {
+    return (this.db.prepare('SELECT text, at FROM alone ORDER BY at, id').all() as Record<string, unknown>[]).map((r) => ({ text: String(r.text), at: Number(r.at) }));
+  }
+
+  addAlone(e: AloneRow): void {
+    this.db.prepare('INSERT INTO alone (text, at) VALUES (?, ?)').run(e.text, e.at);
+  }
+
+  /** Drops what she did alone before this. */
+  dropAloneBefore(at: number): void {
+    this.db.prepare('DELETE FROM alone WHERE at < ?').run(at);
   }
 
   /** Whether that call was already looked back on. */

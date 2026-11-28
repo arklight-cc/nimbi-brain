@@ -16,7 +16,6 @@
  *   last cycle, or when woken); then the model writes it from the last days' events, and the first reply is told.
  *   Dreams are dreams: told only as one, and extraction keeps them apart from what happened.
  */
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseSection, z, type ModuleContext, type NimbiModule, type StatusService, type VoiceService } from '@arklight/nimbi-kernel';
 import { describeNow } from './dialogue/dialogue.ts';
@@ -189,17 +188,13 @@ export class SleepModule implements NimbiModule {
     const voice = (): VoiceService | null => (ctx.services.has('voice') ? ctx.services.get('voice') : null);
     const inCall = () => (voice()?.channelId ?? null) !== null;
 
-    // ---- the state, kept in a file (a restart does not wake her) ----
-    const path = join(ctx.dataDir, 'sleep.json');
+    // ---- the state, kept in state.db (a restart does not wake her; taken over from sleep.json once) ----
     let st: Kept = { state: 'awake', sleepStart: 0, awakeSince: now(), dozeAt: 0, bedtime: null };
-    try {
-      if (existsSync(path)) st = { ...st, ...(JSON.parse(readFileSync(path, 'utf8')) as Partial<Kept>) };
-    } catch {
-      // a broken file: awake from now
-    }
+    const kept = ctx.state.adopt<Partial<Kept>>('sleep', join(ctx.dataDir, 'sleep.json'));
+    if (kept && typeof kept === 'object') st = { ...st, ...kept };
     const keep = () => {
       try {
-        writeFileSync(path, JSON.stringify(st));
+        ctx.state.set('sleep', st);
       } catch (e) {
         ctx.log.warn(`cannot keep the sleep state: ${e instanceof Error ? e.message : String(e)}`);
       }

@@ -1,4 +1,4 @@
-import { mkdtempSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Kernel, type NimbiModule } from '@arklight/nimbi-kernel';
@@ -17,7 +17,8 @@ describe('time alone', () => {
     vi.useRealTimers();
   });
 
-  function setup(o: { random?: number; state?: string; dataRoot?: string; video?: boolean } = {}) {
+  function setup(o: { random?: number; state?: string; dataRoot?: string; video?: boolean; kept?: { text: string; at: number }[] } = {}) {
+    const kept = o.kept ?? [];
     const s = { channel: null as string | null, state: o.state ?? 'awake', asked: [] as string[], systems: [] as string[] };
     const contexts: ContextSource[] = [];
     const k = new Kernel({ config: { persona: { dir: join(fixtures, 'persona-ja'), langDir: join(fixtures, 'lang-ja') } }, dataRoot: o.dataRoot ?? mkdtempSync(join(tmpdir(), 'alone-')) });
@@ -26,7 +27,7 @@ describe('time alone', () => {
       new AloneModule({ random: () => o.random ?? 0.1 }),
       provider('voice', { get channelId() { return s.channel; } }),
       provider('sleep', { get state() { return s.state; } }),
-      provider('memory', { store: { events: () => [{ topic: '歯医者', summary: 'ユーザーは歯医者に行った。', feeling: '', occurred_at: Date.now() - 60 * MIN }], diary: () => [] } }),
+      provider('memory', { store: { events: () => [{ topic: '歯医者', summary: 'ユーザーは歯医者に行った。', feeling: '', occurred_at: Date.now() - 60 * MIN }], diary: () => [], alone: () => [...kept], addAlone: (x: { text: string; at: number }) => void kept.push(x) } }),
       provider('talk', { addContext: (c: ContextSource) => contexts.push(c), addProactiveContext: () => {} }),
       ...(o.video ? [provider('video', {})] : []),
       provider('llm', {
@@ -98,13 +99,29 @@ describe('time alone', () => {
 
   it('kept over a restart: still told with replies', async () => {
     const dataRoot = mkdtempSync(join(tmpdir(), 'alone-'));
-    const a = setup({ dataRoot });
+    const kept: { text: string; at: number }[] = [];
+    const a = setup({ dataRoot, kept });
     await a.k.start();
     await vi.advanceTimersByTimeAsync(60 * MIN);
     await a.k.stop();
-    const b = setup({ dataRoot });
+    expect(kept.map((x) => x.text)).toEqual(['歯医者の話を思い出して、次に出すなぞなぞを考えてた。']); // in memory
+    const b = setup({ dataRoot, kept });
     await b.k.start();
     expect((await b.contexts[0]!('x'))?.note).toContain('なぞなぞを考えてた');
     await b.k.stop();
+  });
+
+  it('an old alone.json goes into memory once, and is renamed', async () => {
+    const dataRoot = mkdtempSync(join(tmpdir(), 'alone-'));
+    mkdirSync(join(dataRoot, 'brain.alone'), { recursive: true });
+    writeFileSync(join(dataRoot, 'brain.alone', 'alone.json'), JSON.stringify([{ text: '日記を読み返してた。', at: Date.now() - 30 * MIN }]));
+    const kept: { text: string; at: number }[] = [];
+    const a = setup({ dataRoot, kept });
+    await a.k.start();
+    expect(kept.map((x) => x.text)).toEqual(['日記を読み返してた。']);
+    expect(existsSync(join(dataRoot, 'brain.alone', 'alone.json'))).toBe(false);
+    expect(existsSync(join(dataRoot, 'brain.alone', 'alone.json.old'))).toBe(true);
+    expect((await a.contexts[0]!('x'))?.note).toContain('日記を読み返してた。');
+    await a.k.stop();
   });
 });

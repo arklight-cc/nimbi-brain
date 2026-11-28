@@ -122,7 +122,7 @@ describe('speaking first by DM: the module', () => {
     expect(all).toContain('5日話していない。今回は、文句を言う。');
     expect(all).toContain('DM を考える番。');
     expect(all).toContain('## 日記');
-    const st = JSON.parse(readFileSync(m.statePath, 'utf8'));
+    const st = m.k.stateOf('brain.dm')!.get<{ sent: number[] }>('dm')!;
     expect(st.sent).toEqual([Date.now() - 20_000]); // the time of the check, before typing
     // the next check: not again so soon
     await m.run('dmcheck');
@@ -135,7 +135,7 @@ describe('speaking first by DM: the module', () => {
     await m.k.start();
     await m.run('dmcheck');
     expect(m.s.sent).toEqual([]);
-    expect(JSON.parse(readFileSync(m.statePath, 'utf8')).skippedAt).toBe(Date.now());
+    expect(m.k.stateOf('brain.dm')!.get<{ skippedAt: number }>('dm')!.skippedAt).toBe(Date.now());
     await m.run('dmcheck');
     expect(m.out.at(-1)).toMatch(/^not sending: chose not to send a short while ago/);
     await m.k.stop();
@@ -149,8 +149,8 @@ describe('speaking first by DM: the module', () => {
     await m.run('dmcheck --try');
     expect(m.s.sent).toEqual([]);
     expect(m.k.logs.recent().some((r) => r.msg === 'her (a DM draft, react, happy) "ねえ、歯医者どうだった？"')).toBe(true);
-    expect(existsSync(m.statePath)).toBe(true); // the plain check saved; --try did not record a send
-    expect(JSON.parse(readFileSync(m.statePath, 'utf8')).sent).toEqual([]);
+    // the plain check saved; --try did not record a send
+    expect(m.k.stateOf('brain.dm')!.get<{ sent: number[] }>('dm')!.sent).toEqual([]);
     await m.k.stop();
   });
 

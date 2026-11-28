@@ -6,9 +6,8 @@
  * likely (dmChance, persona [dm.chance]). Whether to send is decided by code alone (no model); only when sending does the
  * reply model write the text (and it may still choose not to).
  */
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { parseSection, z, type ModuleContext, type NimbiModule, type TextService } from '@arklight/nimbi-kernel';
+import { parseSection, z, type KeptState, type ModuleContext, type NimbiModule, type TextService } from '@arklight/nimbi-kernel';
 import type { ReplyContext } from './dialogue/dialogue.ts';
 import { topicNotebook } from './memory/recall.ts';
 import type { Persona } from './persona.ts';
@@ -54,18 +53,19 @@ export type DmState = {
 
 export const EMPTY_DM_STATE: DmState = { sent: [], ignored: 0, countedAt: null, skippedAt: null };
 
-export function loadDmState(path: string): DmState {
+/** Kept in state.db (taken over from dm-state.json once). */
+export function loadDmState(state: KeptState, oldFile: string): DmState {
   try {
-    if (!existsSync(path)) return { ...EMPTY_DM_STATE };
-    const j = JSON.parse(readFileSync(path, 'utf8')) as Partial<DmState>;
+    const j = state.adopt<Partial<DmState>>('dm', oldFile);
+    if (!j || typeof j !== 'object') return { ...EMPTY_DM_STATE };
     return { ...EMPTY_DM_STATE, ...j, sent: Array.isArray(j.sent) ? j.sent.filter((t) => typeof t === 'number') : [] };
   } catch {
     return { ...EMPTY_DM_STATE };
   }
 }
 
-export function saveDmState(path: string, s: DmState): void {
-  writeFileSync(path, JSON.stringify(s));
+export function saveDmState(state: KeptState, s: DmState): void {
+  state.set('dm', s);
 }
 
 const HOUR = 3_600_000;
@@ -225,12 +225,12 @@ export class DmModule implements NimbiModule {
       try {
         const at = now();
         const f = facts();
-        let st = updateIgnored(loadDmState(statePath), f.lastUserAt, at);
+        let st = updateIgnored(loadDmState(ctx.state, statePath), f.lastUserAt, at);
         const d = new Date(at);
         const dayStart = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
         const ownerInVoice = (voice()?.ownerChannel() ?? null) !== null;
         const dec = decideDm({ now: at, hour: d.getHours(), stage: f.stage, lastUserAt: f.lastUserAt, ownerInVoice, openTopics: f.openTopics, state: st, policy: cfg, dayStart });
-        if (!tryOnly) saveDmState(statePath, st);
+        if (!tryOnly) saveDmState(ctx.state, st);
         const reason: DmReason | null = dec.ok
           ? dec.reason
           : tryOnly
@@ -248,7 +248,7 @@ export class DmModule implements NimbiModule {
         const header = r.header?.found ? { move: r.header.move, mood: r.header.mood } : undefined;
         if (!r.text.trim()) {
           log('  chose not to send after all');
-          if (!tryOnly) saveDmState(statePath, { ...st, skippedAt: at });
+          if (!tryOnly) saveDmState(ctx.state, { ...st, skippedAt: at });
           return '';
         }
         if (tryOnly) {
@@ -257,7 +257,7 @@ export class DmModule implements NimbiModule {
         }
         await sendDm(r.text);
         st = recordSent(st, at);
-        saveDmState(statePath, st);
+        saveDmState(ctx.state, st);
         const id = memory.said({ text: r.text, interrupted: false, header });
         dialogue.record({ user: '', assistant: r.text, cut: false, header: r.header }, { assistant: id });
         ctx.bus.emit('brain.said', { said: r.text, proactive: true, move: r.header?.move, mood: r.header?.mood, wait: r.header?.wait, act: r.header?.act, via: 'text' });

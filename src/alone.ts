@@ -7,9 +7,9 @@
  * (the persona's [alone] note) so she can bring it up, and what she says of it is remembered like anything said.
  *
  * Code only judges when (idle long enough, a chance each check, a few a day); what she did is the model's.
- * Kept in data/brain.alone/alone.json (the last day's).
+ * Kept in memory.db (table alone), or state.db when there is no memory; the last day's are used.
  */
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseSection, z, type ModuleContext, type NimbiModule, type VoiceService } from '@arklight/nimbi-kernel';
 import { describeAgo, describeNow } from './dialogue/dialogue.ts';
@@ -68,18 +68,26 @@ export class AloneModule implements NimbiModule {
     const inCall = () => (voice()?.channelId ?? null) !== null;
     const sleepState = () => (ctx.services.has('sleep') ? ctx.services.get('sleep').state : 'awake');
 
-    // ---- what she did, kept (a restart does not forget it) ----
-    const path = join(ctx.dataDir, 'alone.json');
-    let items: AloneItem[] = [];
-    try {
-      if (existsSync(path)) items = (JSON.parse(readFileSync(path, 'utf8')) as AloneItem[]).filter((x) => typeof x?.text === 'string' && typeof x?.at === 'number');
-    } catch {
-      // a broken file: nothing kept
-    }
-    const keep = () => {
-      items = items.filter((x) => now() - x.at < cfg.keepHours * HOUR);
+    // ---- what she did, kept: in memory.db (it is memory: it goes back with a backup, out with an export), or in
+    // state.db without memory; taken over from alone.json once. Only the last keepHours are used here.
+    const store = memory()?.store ?? null;
+    const file = join(ctx.dataDir, 'alone.json');
+    const valid = (x: unknown): x is AloneItem => typeof (x as AloneItem)?.text === 'string' && typeof (x as AloneItem)?.at === 'number';
+    if (store && existsSync(file)) {
       try {
-        writeFileSync(path, JSON.stringify(items));
+        if (!store.alone().length) for (const x of (JSON.parse(readFileSync(file, 'utf8')) as unknown[]).filter(valid)) store.addAlone(x);
+        renameSync(file, `${file}.old`);
+      } catch (e) {
+        ctx.log.warn(`could not take over alone.json: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    }
+    const recent = (all: AloneItem[]) => all.filter((x) => now() - x.at < cfg.keepHours * HOUR);
+    let items: AloneItem[] = recent(store ? store.alone() : (ctx.state.adopt<unknown[]>('alone', file) ?? []).filter(valid));
+    const add = (x: AloneItem) => {
+      items = recent([...items, x]);
+      try {
+        if (store) store.addAlone(x);
+        else ctx.state.set('alone', items);
       } catch (e) {
         ctx.log.warn(`cannot keep the time alone: ${e instanceof Error ? e.message : String(e)}`);
       }
@@ -138,8 +146,7 @@ export class AloneModule implements NimbiModule {
           out += c;
         const text = out.replace(/\s+/g, ' ').trim().slice(0, 160);
         if (!text) return;
-        items.push({ text, at: now() });
-        keep();
+        add({ text, at: now() });
         shown = 0;
         log(`time alone: "${text}"`);
       } catch (e) {

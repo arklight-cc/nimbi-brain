@@ -15,7 +15,6 @@
  *   less likely with each in a row), as people write in bursts (2026-11-25, the owner's idea). A message
  *   from the owner stops the burst.
  */
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseSection, z, type ModuleContext, type NimbiModule, type TextAuthor, type TextPlace, type TextService } from '@arklight/nimbi-kernel';
 import { speakers, type Dialogue, type Proactive, type ReplyContext } from './dialogue/dialogue.ts';
@@ -247,27 +246,23 @@ export class TextTalkModule implements NimbiModule {
       return c;
     };
 
-    // ---- replies a day to people other than the owner (kept in a file, so a restart does not reset them) ----
-    const countPath = join(ctx.dataDir, 'replies-today.json');
+    // ---- replies a day to people other than the owner (kept in state.db, so a restart does not reset them) ----
     const today = () => {
       const d = new Date();
       return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
     };
-    let counts: { day: string; n: Record<string, number> } = { day: today(), n: {} };
-    try {
-      if (existsSync(countPath)) counts = JSON.parse(readFileSync(countPath, 'utf8')) as typeof counts;
-    } catch {
-      // a broken file only starts the count again
-    }
+    type Counts = { day: string; n: Record<string, number> };
+    const keptCounts = ctx.state.adopt<Counts>('repliesToday', join(ctx.dataDir, 'replies-today.json'));
+    let counts: Counts = keptCounts && typeof keptCounts === 'object' && keptCounts.n ? keptCounts : { day: today(), n: {} };
     const repliesTo = (id: string) => (counts.day === today() ? (counts.n[id] ?? 0) : 0);
     const countReply = (who: TextAuthor) => {
       if (who.owner) return;
       if (counts.day !== today()) counts = { day: today(), n: {} };
       counts.n[who.id] = (counts.n[who.id] ?? 0) + 1;
       try {
-        writeFileSync(countPath, JSON.stringify(counts));
+        ctx.state.set('repliesToday', counts);
       } catch {
-        // without the file the count only lasts until a restart
+        // without it the count only lasts until a restart
       }
     };
     const overLimit = (who: TextAuthor) => !who.owner && repliesTo(who.id) >= cfg.perDay;
