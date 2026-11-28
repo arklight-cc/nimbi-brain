@@ -1,8 +1,9 @@
 /**
  * Time alone (2026-11-28, decided with the owner): while she is awake and nobody has talked with her for a while
- * (no call, no messages), now and then the model writes what she did in that time, from the persona's texts.alone
- * (only what she can really do, as an AI in the computer: think, imagine, read back her diary and memories, plan
- * what to bring up; no going out, no eating). Unlike a dream it really happened: it goes with her next replies
+ * (no call, no messages), now and then the model writes what she did in that time, from the persona's texts.alone,
+ * only what she can do now: the persona lists what she may do alone, each with the service it needs (a video,
+ * a game, the web), and code puts in {can} the ones whose service is there and in {cannot} the rest, so turning
+ * a tool on or off changes no text. Unlike a dream it really happened: it goes with her next replies
  * (the persona's [alone] note) so she can bring it up, and what she says of it is remembered like anything said.
  *
  * Code only judges when (idle long enough, a chance each check, a few a day); what she did is the model's.
@@ -102,6 +103,14 @@ export class AloneModule implements NimbiModule {
       return d.getTime();
     };
 
+    // ---- what she can do now: by the services there are (a tool on or off changes no text) ----
+    const abilities = () => {
+      const has = (a: { needs?: string }) => !a.needs || ctx.services.has(a.needs as never);
+      const can = words.activities.filter(has).map((a) => a.text);
+      const cannot = words.activities.filter((a) => !has(a)).map((a) => a.text);
+      return { can: can.join(words.listSep) || words.none, cannot: cannot.join(words.listSep) || words.none };
+    };
+
     // ---- writing what she did ----
     let busy = false;
     const spend = async () => {
@@ -122,7 +131,7 @@ export class AloneModule implements NimbiModule {
           .join('\n\n');
         let out = '';
         for await (const c of ctx.services.get('llm').forRole('dialogue').stream({
-          system: [{ text: `${prompt}\n\n${personaTraits(persona, settings)}`, stable: true }],
+          system: [{ text: `${fill(prompt, abilities())}\n\n${personaTraits(persona, settings)}`, stable: true }],
           messages: [{ role: 'user', text: material }],
           maxOutputTokens: 200,
         }))

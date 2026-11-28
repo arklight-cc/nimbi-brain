@@ -123,7 +123,21 @@
     }
   },
   "alone": {
-    "note": "ひとりで（{ago}）: {did}"
+    "note": "ひとりで（{ago}）: {did}",
+    "activities": [
+      {
+        "text": "考える"
+      },
+      {
+        "text": "日記を読む"
+      },
+      {
+        "text": "動画を見る",
+        "needs": "video"
+      }
+    ],
+    "listSep": "、",
+    "none": "なし"
   },
   "sleep": {
     "bedNote": "寝る時間。",
@@ -316,7 +330,7 @@
     ]
   },
   "texts": {
-    "alone": "ひとりの時間を書く。",
+    "alone": "ひとりの時間を書く。できる: {can} / できない: {cannot}",
     "assign": "まとめて振り分ける。",
     "closeness": "距離を振り返る。",
     "diary": "日記を書く。",

@@ -17,8 +17,8 @@ describe('time alone', () => {
     vi.useRealTimers();
   });
 
-  function setup(o: { random?: number; state?: string; dataRoot?: string } = {}) {
-    const s = { channel: null as string | null, state: o.state ?? 'awake', asked: [] as string[] };
+  function setup(o: { random?: number; state?: string; dataRoot?: string; video?: boolean } = {}) {
+    const s = { channel: null as string | null, state: o.state ?? 'awake', asked: [] as string[], systems: [] as string[] };
     const contexts: ContextSource[] = [];
     const k = new Kernel({ config: { persona: { dir: join(fixtures, 'persona-ja'), langDir: join(fixtures, 'lang-ja') } }, dataRoot: o.dataRoot ?? mkdtempSync(join(tmpdir(), 'alone-')) });
     k.add(
@@ -28,10 +28,12 @@ describe('time alone', () => {
       provider('sleep', { get state() { return s.state; } }),
       provider('memory', { store: { events: () => [{ topic: '歯医者', summary: 'ユーザーは歯医者に行った。', feeling: '', occurred_at: Date.now() - 60 * MIN }], diary: () => [] } }),
       provider('talk', { addContext: (c: ContextSource) => contexts.push(c), addProactiveContext: () => {} }),
+      ...(o.video ? [provider('video', {})] : []),
       provider('llm', {
         forRole: () => ({
-          async *stream(req: { messages: { text: string }[] }) {
+          async *stream(req: { system: { text: string }[]; messages: { text: string }[] }) {
             s.asked.push(req.messages[0]!.text);
+            s.systems.push(req.system[0]!.text);
             yield '歯医者の話を思い出して、次に出すなぞなぞを考えてた。';
           },
         }),
@@ -79,6 +81,19 @@ describe('time alone', () => {
     }
     expect(a.s.asked).toHaveLength(3);
     await a.k.stop();
+  });
+
+  it('what she can do comes from the services there are: a tool turned on moves it from cannot to can', async () => {
+    const without = setup();
+    await without.k.start();
+    await vi.advanceTimersByTimeAsync(60 * MIN);
+    expect(without.s.systems[0]).toMatch(/^ひとりの時間を書く。できる: 考える、日記を読む \/ できない: 動画を見る\n/);
+    await without.k.stop();
+    const withVideo = setup({ video: true });
+    await withVideo.k.start();
+    await vi.advanceTimersByTimeAsync(60 * MIN);
+    expect(withVideo.s.systems[0]).toMatch(/^ひとりの時間を書く。できる: 考える、日記を読む、動画を見る \/ できない: なし\n/);
+    await withVideo.k.stop();
   });
 
   it('kept over a restart: still told with replies', async () => {

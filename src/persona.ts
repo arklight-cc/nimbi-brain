@@ -200,6 +200,14 @@ export const personaSchema = z
         diary: z.string().default('## diary'),
         before: z.string().default('## before'),
         time: z.string().default('{now}'),
+        /**
+         * What she may do alone (2026-11-28, the owner: what she can do is a matter of the tools there are, switched on
+         * and off, not written in the text). One with needs counts only while that service is there; texts.alone gets
+         * them as {can} and {cannot}, joined with listSep ({cannot} is none when empty).
+         */
+        activities: z.array(z.object({ text: z.string().min(1), needs: z.string().min(1).optional() }).strict()).default([]),
+        listSep: z.string().default(', '),
+        none: z.string().default('-'),
       })
       .strict()
       .optional(),
