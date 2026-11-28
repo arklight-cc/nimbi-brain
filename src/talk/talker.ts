@@ -34,6 +34,10 @@ type Turn = {
 
 /** A sentence with something to read aloud (a letter or a digit, in any language); one of only marks is a pause. */
 const CONTENT = /[\p{L}\p{N}]/u;
+/** Marks before the first letter; "…" (or "‥") at the very end, after any other mark. */
+const LEAD = /^[^\p{L}\p{N}]+/u;
+const TRAIL = /[…‥]+$/u;
+const TRAILING_OFF = /[…‥]/u;
 
 /** When the owner's voice ended, and when the end of the utterance was decided. */
 export type HeardTiming = { voiceEndedAt?: number; stopAt?: number };
@@ -266,7 +270,12 @@ export class Talker {
     let firstSentence = 0;
     const add = (text: string, move: string, pauseMs?: number) => {
       t.sentences.push({ text });
-      return t.take.add({ text, move, style: this.d.styleOf(text, move), pauseMs });
+      // marks at the very start or end ("……ねえ", "そう？……") are a pause, not something to voice: what is read
+      // loses them, and a leading "…" waits as a trailing one would (what she said keeps them)
+      const lead = text.match(LEAD)?.[0] ?? '';
+      const voiced = text.slice(lead.length).replace(TRAIL, '');
+      const wait = (pauseMs ?? 0) + (TRAILING_OFF.test(lead) ? (this.d.pauseAfter?.('…') ?? 0) : 0);
+      return t.take.add({ text: voiced || text, move, style: this.d.styleOf(text, move), pauseMs: wait || undefined });
     };
 
     try {

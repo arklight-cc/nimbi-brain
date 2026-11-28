@@ -253,6 +253,14 @@ describe('the voice conversation', () => {
     await s.k.stop();
   });
 
+  it('marks at the start or end of a sentence ("……ねえ", "映画？……") are not voiced; what she said keeps them', async () => {
+    const s = await setup({ 映画: '⟦react neutral⟧\n……ねえ、映画？……' });
+    await s.utter('映画みた');
+    expect(s.sp.said()).toEqual(['ねえ、映画？/react']);
+    expect(s.logs()).toContain('her (react, neutral) "…… / ねえ、映画？……"');
+    await s.k.stop();
+  });
+
   it('lets a backchannel pass while she talks, and answers one when she is quiet', async () => {
     const s = await setup({ こんにちは: '⟦react neutral⟧\nやっほー、来たね。' });
     await s.utter('うん');
