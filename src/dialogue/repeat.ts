@@ -13,6 +13,11 @@ import { classOf, fill } from '../text.ts';
 const WINDOW = 5;
 /** A string at least this long found in two replies counts as a repeat. */
 const MIN_SHARED = 6;
+/**
+ * A shorter one, down to this, counts only when it starts a clause in both (2026-11-28: "まだそんな時間なの？" and
+ * "まだそんなに早い時間なの？" share five characters; at five anywhere, endings such as "いんだけど" came up too).
+ */
+const MIN_SHARED_START = 5;
 
 function marks(lang: Lang) {
   const all = classOf(lang.sentences.phrase);
@@ -21,18 +26,30 @@ function marks(lang: Lang) {
     opening: new RegExp(`^([^${all.slice(1, -1)}]{1,4})${all}`),
     edges: new RegExp(`^[${all.slice(1, -1)}\\s]+|[${all.slice(1, -1)}\\s]+$`, 'g'),
     stop: new RegExp(classOf(lang.sentences.stops)),
+    /** What may come right before the start of a clause. */
+    before: new RegExp(`[${all.slice(1, -1)}\\s]`),
   };
 }
 
-/** Strings of MIN_SHARED or more characters found in both replies (no full stop inside; longest only). */
+/** Whether s starts a clause somewhere in t (at the start, or right after a mark). */
+function startsClause(t: string, s: string, m: ReturnType<typeof marks>): boolean {
+  for (let k = t.indexOf(s); k >= 0; k = t.indexOf(s, k + 1)) if (k === 0 || m.before.test(t[k - 1]!)) return true;
+  return false;
+}
+
+/**
+ * Strings found in both replies (no full stop inside; longest only): MIN_SHARED or more characters, or
+ * MIN_SHARED_START or more when they start a clause in both.
+ */
 function shared(a: string, b: string, m: ReturnType<typeof marks>): string[] {
   const out: string[] = [];
-  for (let i = 0; i + MIN_SHARED <= a.length; i++) {
-    let len = MIN_SHARED;
+  for (let i = 0; i + MIN_SHARED_START <= a.length; i++) {
+    let len = MIN_SHARED_START;
     if (!b.includes(a.slice(i, i + len))) continue;
     while (i + len < a.length && b.includes(a.slice(i, i + len + 1))) len++;
     const s = a.slice(i, i + len).replace(m.edges, '');
-    if (s.length >= MIN_SHARED && !m.stop.test(s)) out.push(s);
+    const counts = s.length >= MIN_SHARED || (s.length >= MIN_SHARED_START && startsClause(a, s, m) && startsClause(b, s, m));
+    if (counts && !m.stop.test(s)) out.push(s);
     i += len - 1;
   }
   return out;

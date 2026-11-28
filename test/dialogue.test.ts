@@ -173,6 +173,11 @@ describe('repeated phrases', () => {
     expect(n).not.toContain('「それとも」'); // once only: not named
   });
 
+  it('a five-character string counts only when it starts a clause in both', () => {
+    expect(repeatNote(['え、まだそんな時間なのに？', 'まだそんなに早い時間なの？'], persona, lang)).toContain('「まだそんな」');
+    expect(repeatNote(['それって本当に怪しいんだけど。', '暇なら話しかけてくれていいんだけど。'], persona, lang)).toBe('');
+  });
+
   it('is empty without repeats, and does not count stage notes', () => {
     expect(repeatNote(['きょうは暑いね。', 'うん、アイス食べたい。'], persona, lang)).toBe('');
     expect(repeatNote(['（黙って聞いた）', '（黙って聞いた）'], persona, lang)).toBe('');
