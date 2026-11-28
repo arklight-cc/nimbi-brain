@@ -170,7 +170,10 @@ export class TalkModule implements NimbiModule {
       log: say,
       fallbackLine: persona.dialogue.fallbackLine,
       styleOf: (_text, move) => persona.delivery[move],
-      onFeeling: (m) => bus.emit('brain.feeling', { mood: m }),
+      onFeeling: (m) => {
+        bus.emit('brain.feeling', { mood: m });
+        bus.emit('body.feeling', { feeling: m });
+      },
       lookahead: cfg.lookahead,
       // when the owner is already talking again, she waits, unless in high spirits
       canStart: () => !(hearing.speaking && mood.value < b.talkOverMood),

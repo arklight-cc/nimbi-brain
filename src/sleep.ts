@@ -17,7 +17,7 @@
  *   Dreams are dreams: told only as one, and extraction keeps them apart from what happened.
  */
 import { join } from 'node:path';
-import { parseSection, z, type ModuleContext, type NimbiModule, type StatusService, type VoiceService } from '@arklight/nimbi-kernel';
+import { parseSection, z, type BodyState, type ModuleContext, type NimbiModule, type StatusService, type VoiceService } from '@arklight/nimbi-kernel';
 import { describeNow } from './dialogue/dialogue.ts';
 import { personaTraits } from './dialogue/prompt.ts';
 import { sigmoid } from './liveliness.ts';
@@ -70,6 +70,9 @@ declare module '@arklight/nimbi-kernel' {
 
 type Weights = NonNullable<Persona['sleep']>;
 const HOUR = 3_600_000;
+
+/** How she is, for a body (the kernel's body.state). */
+export const bodyState = (s: SleepState): BodyState => ({ awake: 'awake', groggy: 'drowsy', dozing: 'drowsy', bed: 'away', asleep: 'asleep' } as const)[s];
 
 /** Hours from a bedtime to a time of day, -12 to 12 (negative: before it). */
 export const sinceBedtime = (hourOfDay: number, bedtime: number) => ((((hourOfDay - bedtime + 12) % 24) + 24) % 24) - 12;
@@ -212,6 +215,7 @@ export class SleepModule implements NimbiModule {
       status()?.set(state === 'awake' || state === 'groggy' ? 'online' : 'idle');
       log(`${{ awake: 'awake', bed: 'in bed', asleep: 'asleep', groggy: 'woken, groggy', dozing: 'dozing off' }[state]} (${why})`);
       ctx.bus.emit('brain.sleep', { state, why });
+      ctx.bus.emit('body.state', { state: bodyState(state) });
     };
     // ---- her usual hours (the owner's quietest, or the config's), and her body clock's bedtime ----
     const usualWindow = (): [number, number] => {
@@ -491,6 +495,7 @@ export class SleepModule implements NimbiModule {
       },
     });
     log(`sleeping ${cfg.hours} h a day (usually from ${usualWindow()[0]}:00${cfg.window ? '' : ', the owner\'s quietest hours'}; her bedtime now ${fmt(bedtime())}); now ${st.state}`);
+    ctx.bus.emit('body.state', { state: bodyState(st.state) });
   }
 
   async stop(): Promise<void> {

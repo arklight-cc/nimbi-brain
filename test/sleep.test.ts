@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Kernel, type NimbiModule } from '@arklight/nimbi-kernel';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { energyOf, loadPersona, PersonaModule, planTime, quietestHours, settleBedtime, shiftBedtime, sinceBedtime, SleepModule, wakeChance, type ContextSource, type Plan } from '../src/index.ts';
+import { bodyState, energyOf, loadPersona, PersonaModule, planTime, quietestHours, settleBedtime, shiftBedtime, sinceBedtime, SleepModule, wakeChance, type ContextSource, type Plan } from '../src/index.ts';
 
 const fixtures = join('test', 'fixtures');
 const w = loadPersona(join(fixtures, 'persona-ja')).sleep!;
@@ -25,6 +25,7 @@ describe('energy, waking, and her hours', () => {
     expect(settleBedtime(w, settleBedtime(w, late, 2), 2)).toBeCloseTo(2);
     expect(shiftBedtime(w, 2, 6)).toBeCloseTo(4); // at most 2 h a night
     expect(shiftBedtime(w, 21, 16.8)).toBe(21); // an afternoon nap moves nothing
+    expect((['awake', 'groggy', 'dozing', 'bed', 'asleep'] as const).map(bodyState)).toEqual(['awake', 'drowsy', 'drowsy', 'away', 'asleep']);
     expect(sinceBedtime(1, 23)).toBe(2);
     expect(sinceBedtime(22, 2)).toBe(-4);
   });
