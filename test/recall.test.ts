@@ -36,7 +36,7 @@ const event = (topic: string, from: number, to: number, extra: Record<string, un
   ...extra,
 });
 
-function setup(o: { extraction: (ids: number[]) => unknown; lines?: { id?: number; role: 'user' | 'assistant'; text: string }[]; config?: Record<string, unknown> }) {
+function setup(o: { extraction: (ids: number[]) => unknown; lines?: { id?: number; role: 'user' | 'assistant'; text: string }[]; config?: Record<string, unknown>; relation?: () => Record<string, unknown> }) {
   const k = new Kernel({ config: { persona: { dir: join(fixtures, 'persona-ja'), langDir: join(fixtures, 'lang-ja') }, memory: { feelings: false, ...o.config } }, dataRoot: mkdtempSync(join(tmpdir(), 'recall-')) });
   const asked: LlmJsonRequest<unknown>[] = [];
   const sources: ContextSource[] = [];
@@ -58,6 +58,7 @@ function setup(o: { extraction: (ids: number[]) => unknown; lines?: { id?: numbe
           if (req.schemaName === 'same_story') return { same: 1, reason: 'つづき' };
           if (req.schemaName === 'merged_memory') return { topic: 'まとめ', text: '歯医者は来週。前は今週だった。' };
           if (req.schemaName === 'diary_line') return { line: 'ユーザーは歯医者に行った。' };
+          if (req.schemaName === 'relation_change' && o.relation) return o.relation();
           if (req.schemaName === 'relation_change') return { change: 'closer', strength: 2, reason: '一緒に笑った', note: '話しやすくなってきた', profile: `・歯医者が苦手${'あ'.repeat(200)}` };
           return {};
         },
@@ -93,6 +94,51 @@ describe('recalling', () => {
   });
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it('a feeling that stays after a call: given with replies, fading by half a day at a time, and shown to the next look back', async () => {
+    let answer: Record<string, unknown> = { change: 'cooler', strength: 1, reason: '言いすぎた', note: 'ちょっと気まずい', profile: '', linger: '言いすぎたかも。気まずい', lingerStrength: 0.8 };
+    const m = setup({ extraction: () => ({ events: [], facts: [], characterFacts: [], closed: [], skipped: [] }), relation: () => answer });
+    await m.k.start();
+    const talk = async (a: string) => {
+      await say(m, [
+        ['owner', a],
+        ['her', 'ふーん、そうなんだ。それで、どうしたの？'],
+      ]);
+      m.k.bus.emit('brain.call-ended', { why: 'goodbye', reason: 'goodbye' });
+      await vi.advanceTimersByTimeAsync(0);
+    };
+    await talk('きょうはちょっと疲れてて、あんまり話したくない気分なんだよね。ごめんね、また今度ゆっくり話そう。あとね、きょうは朝から雨がふっていて、駅まで歩くのがたいへんだったんだ');
+    expect(m.logs().some((l) => l.includes('Stays with her: "言いすぎたかも。気まずい" (0.8)'))).toBe(true);
+    expect((await m.sources[0]!('ねえ'))?.relation).toContain('\n- まだ残っている: 言いすぎたかも。気まずい\n');
+    // a day later: 0.4, a little
+    await vi.advanceTimersByTimeAsync(24 * 3_600_000);
+    const day = (await m.sources[0]!('ねえ'))?.relation ?? '';
+    expect(day).toContain('\n- 少し残っている: 言いすぎたかも。気まずい\n');
+    expect(day).not.toContain('まだ残っている');
+    // the next look back is shown what is left, and replaces it (made up: nothing stays)
+    answer = { change: 'closer', strength: 1, reason: '仲直りした', note: 'もう平気', profile: '', linger: '', lingerStrength: 0 };
+    await talk('きのうはごめんね、疲れててそっけなかった。きょうは元気だから、いっぱい話そうよ。なにしてた？。あとね、きょうは朝から雨がふっていて、駅まで歩くのがたいへんだったんだ');
+    const asked = m.asked.filter((r) => r.schemaName === 'relation_change').at(-1)!;
+    expect(asked.messages[0]!.text).toContain('残っている気持ち: 言いすぎたかも。気まずい（少し）');
+    expect((await m.sources[0]!('ねえ'))?.relation).not.toContain('残っている');
+    await m.k.stop();
+  });
+
+  it('a feeling left fades away after about three days when strong', async () => {
+    const m = setup({ extraction: () => ({ events: [], facts: [], characterFacts: [], closed: [], skipped: [] }), relation: () => ({ change: 'closer', strength: 2, reason: 'ほめられた', note: 'うれしい', profile: '', linger: 'ほめられたのがうれしい', lingerStrength: 1 }) });
+    await m.k.start();
+    await say(m, [
+      ['owner', 'きょうの話し方、すごくよかったよ。ほんとに上手になったね、びっくりした。これからもよろしくね。あとね、きょうは朝から雨がふっていて、駅まで歩くのがたいへんだったんだ'],
+      ['her', 'べ、べつにふつうだし。でもありがと'],
+    ]);
+    m.k.bus.emit('brain.call-ended', { why: 'goodbye', reason: 'goodbye' });
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(48 * 3_600_000); // 0.25: a little
+    expect((await m.sources[0]!('ねえ'))?.relation).toContain('- 少し残っている: ほめられたのがうれしい');
+    await vi.advanceTimersByTimeAsync(24 * 3_600_000); // 0.125: gone
+    expect((await m.sources[0]!('ねえ'))?.relation).not.toContain('残っている');
+    await m.k.stop();
   });
 
   it('a secret: kept with who told it; to someone else it comes marked, with its words to stop at; to them, plainly', async () => {

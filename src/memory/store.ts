@@ -172,11 +172,14 @@ const SCHEMA = [
    ALTER TABLE events ADD COLUMN secret_of TEXT;`,
   `-- Who each person is, in her eyes (2026-11-25, the owner): short points, at most 150 characters, rewritten with closeness
    ALTER TABLE relationship ADD COLUMN profile TEXT NOT NULL DEFAULT '';`,
+  `-- A feeling that stays after a call, in her words, and how strong it was then (2026-11-28, the owner); it fades from last_at
+   ALTER TABLE relationship ADD COLUMN linger TEXT NOT NULL DEFAULT '';
+   ALTER TABLE relationship ADD COLUMN linger_strength REAL NOT NULL DEFAULT 0;`,
 ];
 
 export type DiaryRow = { day: string; text: string; turnsTo: number; chars: number; builtAt: number };
 
-export type RelationRow = { personId: string; score: number; note: string; profile: string; lastAt: number | null; updatedAt: number };
+export type RelationRow = { personId: string; score: number; note: string; profile: string; linger: string; lingerStrength: number; lastAt: number | null; updatedAt: number };
 
 export type MemoryRow = { kindId: string; kind: string; topic: string; text: string; eventIds: string[]; builtAt: number };
 
@@ -537,11 +540,24 @@ export class MemoryStore {
   relationship(personId: string): RelationRow | undefined {
     const r = this.db.prepare('SELECT * FROM relationship WHERE person_id = ?').get(personId) as Record<string, unknown> | undefined;
     if (!r) return undefined;
-    return { personId, score: Number(r.score), note: String(r.note), profile: String(r.profile ?? ''), lastAt: r.last_at === null ? null : Number(r.last_at), updatedAt: Number(r.updated_at) };
+    return {
+      personId,
+      score: Number(r.score),
+      note: String(r.note),
+      profile: String(r.profile ?? ''),
+      linger: String(r.linger ?? ''),
+      lingerStrength: Number(r.linger_strength ?? 0),
+      lastAt: r.last_at === null ? null : Number(r.last_at),
+      updatedAt: Number(r.updated_at),
+    };
   }
 
   /** Keeps a look back (rewrites the score and note, adds to the log). Nothing if that call was already looked back on (false). */
-  putRelationship(personId: string, e: { sessionId: string; change: string; delta: number; score: number; reason: string; note: string; profile?: string; lastAt: number }, now = Date.now()): boolean {
+  putRelationship(
+    personId: string,
+    e: { sessionId: string; change: string; delta: number; score: number; reason: string; note: string; profile?: string; linger?: string; lingerStrength?: number; lastAt: number },
+    now = Date.now(),
+  ): boolean {
     if (this.relationAssessed(personId, e.sessionId)) return false;
     return this.transaction(() => {
       this.db
@@ -549,10 +565,11 @@ export class MemoryStore {
         .run(personId, e.sessionId, e.change, e.delta, e.score, e.reason, now);
       this.db
         .prepare(
-          `INSERT INTO relationship (person_id, score, note, profile, last_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)
-           ON CONFLICT(person_id) DO UPDATE SET score = excluded.score, note = excluded.note, profile = excluded.profile, last_at = excluded.last_at, updated_at = excluded.updated_at`,
+          `INSERT INTO relationship (person_id, score, note, profile, linger, linger_strength, last_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(person_id) DO UPDATE SET score = excluded.score, note = excluded.note, profile = excluded.profile,
+             linger = excluded.linger, linger_strength = excluded.linger_strength, last_at = excluded.last_at, updated_at = excluded.updated_at`,
         )
-        .run(personId, e.score, e.note, e.profile ?? '', e.lastAt, now);
+        .run(personId, e.score, e.note, e.profile ?? '', e.linger ?? '', e.lingerStrength ?? 0, e.lastAt, now);
       return true;
     });
   }

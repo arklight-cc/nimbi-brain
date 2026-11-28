@@ -508,6 +508,17 @@ export const personaSchema = z
             profile: z.string().default(''),
             /** In the look back, before there is one. */
             noProfile: z.string().default(''),
+            /**
+             * A feeling left from the last call (2026-11-28): {linger}, still strong / a little. Empty: not given.
+             * It halves every lingerHalfLifeHours.
+             */
+            lingerStrong: z.string().default(''),
+            lingerWeak: z.string().default(''),
+            lingerHalfLifeHours: z.number().positive().default(24),
+            /** In the look back: the one left from before, marked strong / a little, or none. */
+            lingerStrongMark: z.string().default(''),
+            lingerWeakMark: z.string().default(''),
+            lingerNone: z.string().default(''),
             priority: z.string(),
             /** {stage} {note} {name} {record}. */
             request: z.string(),

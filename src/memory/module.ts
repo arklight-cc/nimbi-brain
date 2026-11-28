@@ -329,7 +329,7 @@ export class MemoryModule implements NimbiModule {
         const start = sid ? (self.log.turnsAfter(sid, 0)[0]?.started_at ?? now()) : now();
         const last = self.log.lastSpokeBefore(id, start, id === cfg.ownerId);
         const row = self.store.relationship(id);
-        return closenessBlock(words, row, name ?? settings.userName, { firstMeeting: last === null && !row, daysSinceLast: last === null ? undefined : (start - last) / 86_400_000 });
+        return closenessBlock(words, row, name ?? settings.userName, { firstMeeting: last === null && !row, daysSinceLast: last === null ? undefined : (start - last) / 86_400_000, now: now() });
       },
       stageIndex: (personId = cfg.ownerId) => {
         const stages = words?.m.closeness.stages ?? [];
@@ -457,7 +457,7 @@ export class MemoryModule implements NimbiModule {
             });
             for (const r of rs) {
               const who = r.personId === cfg.ownerId ? 'the owner' : (service.names()[r.personId] ?? r.personId);
-              out.info(`closeness (${who}): ${r.change === 'closer' ? 'closer' : r.change === 'cooler' ? 'cooler' : 'the same'} ${Math.round(r.before)} -> ${Math.round(r.score)} (${r.stage}). ${r.reason}`);
+              out.info(`closeness (${who}): ${r.change === 'closer' ? 'closer' : r.change === 'cooler' ? 'cooler' : 'the same'} ${Math.round(r.before)} -> ${Math.round(r.score)} (${r.stage}). ${r.reason}${r.linger ? ` Stays with her: "${r.linger}" (${r.lingerStrength})` : ' Nothing stays with her.'}`);
             }
           } catch (e) {
             if (!signal.aborted) out.warn(`cannot look back on closeness (trying again later): ${e instanceof Error ? e.message : String(e)}`);

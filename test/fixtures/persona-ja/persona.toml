@@ -256,8 +256,13 @@ daysSince = "- 前にこの人と話したのは{days}日前。"
 note = "- わたしから見た関係: {note}"
 profile = "- わたしから見た{name}: {profile}"
 priority = "- この段階の話し方は、性格の指示より優先する。"
-# looking back: {stage} {note} {name} {record}
-request = "## いまの関係（段階: {stage}）\n前のメモ: {note}\n\n## 通話の記録（ユーザー = {name}）\n{record}"
+lingerStrong = "- まだ残っている: {linger}"
+lingerWeak = "- 少し残っている: {linger}"
+lingerStrongMark = "強い"
+lingerWeakMark = "少し"
+lingerNone = "（ない）"
+# looking back: {stage} {note} {linger} {name} {record}
+request = "## いまの関係（段階: {stage}）\n前のメモ: {note}\n残っている気持ち: {linger}\n\n## 通話の記録（ユーザー = {name}）\n{record}"
 noNote = "（まだない。この通話が初めて）"
 
 # The stages, from score 0 to 100. A closer stage needs a higher score (min)
