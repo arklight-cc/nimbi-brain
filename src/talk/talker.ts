@@ -26,7 +26,14 @@ type Turn = {
   onFirstAudio: (() => void)[];
   /** It was made early (before the end was decided). */
   early: boolean;
+  /** When the owner's voice ended and when the end was decided (performance.now(); for the timing line). */
+  timing?: HeardTiming;
+  /** performance.now() when the first sentence's text was ready. */
+  firstSentenceAt?: number;
 };
+
+/** When the owner's voice ended, and when the end of the utterance was decided. */
+export type HeardTiming = { voiceEndedAt?: number; stopAt?: number };
 
 export type TalkerDeps = {
   dialogue: Dialogue;
@@ -95,7 +102,7 @@ export class Talker {
    * The owner finished saying something: reply. If the last reply has not made a sound yet, both are
    * answered as one. If she is talking, she finishes the current sentence and drops the rest.
    */
-  hear(text: string): void {
+  hear(text: string, timing?: HeardTiming): void {
     const user = this.userText(text);
     const early = this.early;
     this.early = null;
@@ -104,6 +111,7 @@ export class Talker {
       // the early reply fits: play what it kept back
       this.earlyStats.used++;
       early.heardAt = this.now();
+      early.timing = timing;
       this.cur = early;
       if (this.gateOpen()) this.release(early);
       else this.wait(early);
@@ -114,6 +122,7 @@ export class Talker {
       this.abort(early);
     }
     const turn = this.newTurn(user, false);
+    turn.timing = timing;
     this.cur = turn;
     void this.run(turn);
   }
@@ -275,7 +284,10 @@ export class Talker {
         } else if (ev.type === 'sentence') {
           // she chose to stay quiet (silent): lines written anyway are not read
           if (t.header?.move === 'silent') continue;
-          if (!firstSentence) firstSentence = ms();
+          if (!firstSentence) {
+            firstSentence = ms();
+            t.firstSentenceAt = this.now();
+          }
           const prev = t.sentences.at(-1);
           await add(ev.text, t.header?.move ?? 'react', prev ? this.d.pauseAfter?.(prev.text) : 0);
           if (t.ac.signal.aborted) return;
@@ -307,6 +319,23 @@ export class Talker {
     };
     if (t.take.held || !t.take.firstAudioAt) t.deferred.push(report);
     else report();
+    // where the time went, from the end of their voice to her first sound sent out (2026-11-28, the owner: faster replies)
+    const timing = () => {
+      const tm = t.timing;
+      const sent = t.take.firstSentAt;
+      if (!tm?.voiceEndedAt || !sent) return;
+      const r = (x: number) => Math.round(x);
+      const decided = tm.stopAt ?? t.heardAt;
+      const ready = t.firstSentenceAt ?? t.take.firstAudioAt;
+      this.d.log(
+        `  timing: voice ended -> end decided ${r(decided - tm.voiceEndedAt)}ms -> transcript ${r(t.heardAt - decided)}ms -> ` +
+          `first sentence ${ready <= t.heardAt ? `ready already (${r(t.heardAt - ready)}ms before)` : `${r(ready - t.heardAt)}ms`} -> ` +
+          `voice made ${t.take.firstSynthMs ?? 0}ms, queued ${r(t.take.firstAudioAt - Math.max(ready, t.heardAt))}ms after -> sent ${r(sent - t.take.firstAudioAt)}ms; ` +
+          `total ${r(sent - tm.voiceEndedAt)}ms`,
+      );
+    };
+    // the first frame goes out a moment after it is queued
+    setTimeout(timing, 300).unref?.();
     this.finishIfComplete();
   }
 

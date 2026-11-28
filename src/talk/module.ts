@@ -2,7 +2,7 @@ import { parseSection, z, type HearingService, type ModuleContext, type NimbiMod
 import { Dialogue, speakers, type ReplyContext } from '../dialogue/dialogue.ts';
 import { sigmoid } from '../liveliness.ts';
 import { bargeInSchema, BargeInJudge, type Action, type UtteranceKind } from './judge.ts';
-import { pauseAfter, Talker, type ProactiveKind } from './talker.ts';
+import { pauseAfter, Talker, type HeardTiming, type ProactiveKind } from './talker.ts';
 import { Words } from './words.ts';
 
 const range = z.tuple([z.number().nonnegative(), z.number().nonnegative()]);
@@ -262,9 +262,9 @@ export class TalkModule implements NimbiModule {
     });
 
     // ---- the end of an utterance ----
-    const ended = new Map<number, { duringSpeech: boolean; endWall: number; early: string | null }>();
-    bus.on('hear.stop', ({ id, at }) => {
-      ended.set(id, { duringSpeech: judge.state !== 'listening' && judge.state !== 'idle', endWall: at - startedAt, early: earlyText });
+    const ended = new Map<number, { duringSpeech: boolean; endWall: number; early: string | null; timing?: HeardTiming }>();
+    bus.on('hear.stop', ({ id, at, voiceEndedAt }) => {
+      ended.set(id, { duringSpeech: judge.state !== 'listening' && judge.state !== 'idle', endWall: at - startedAt, early: earlyText, timing: { voiceEndedAt, stopAt: at } });
       earlyText = null;
     });
     const done = (kind: HeardKind, text: string, durationMs: number, duringSpeech: boolean, laugh: boolean) => {
@@ -370,7 +370,7 @@ export class TalkModule implements NimbiModule {
       if (text.trim() && !miss) {
         if (kind === 'turn') {
           tone.note = laugh ? persona.dialogue.laughing : '';
-          talker.hear(text);
+          talker.hear(text, u.timing);
         }
         // a backchannel while she talks passes; said while she is quiet, she answers so the talk goes on
         else if (kind === 'backchannel' && !u.duringSpeech && !talker.busy && !speech.playing) talker.hear(text);
