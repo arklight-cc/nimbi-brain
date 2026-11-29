@@ -170,6 +170,8 @@ export const personaSchema = z
             pursue: z.number().positive().default(2),
             /** After her question, once known: their usual time to answer her questions (from the question) × this. */
             pursueAsked: z.number().positive().default(1.2),
+            /** Lines she speaks first in a row with no answer before she is quiet until they speak. */
+            maxUnanswered: z.number().int().positive().default(4),
             pursueSec: z.tuple([z.number().positive(), z.number().positive()]).default([2, 10]),
             waitBase: z.number().positive().default(1.2),
             weakScale: z.number().positive().default(1.5),

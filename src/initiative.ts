@@ -157,6 +157,8 @@ export class InitiativeModule implements NimbiModule {
       spokeUp: false,
       /** Times in a row she spoke first and got no answer. */
       ignored: 0,
+      /** Lines she spoke first in a row with no answer, mutters too (she stops at maxUnanswered). */
+      unanswered: 0,
       /** Thin answers in a row. */
       weak: 0,
       /** What the dice said for that many thin answers (rolled once each time the count changes). */
@@ -259,10 +261,18 @@ export class InitiativeModule implements NimbiModule {
         if (ctx.services.has('liveliness')) ctx.services.get('liveliness').silence();
       }
       if (pro.spokeUp) {
-        // she spoke first and got no answer: no chasing (next time after they speak). A mutter asked for none.
+        // she spoke first and got no answer: she may again, but later each time (the wait doubles per unanswered
+        // line, up to 8 times) and less likely (the chances' `ignored`), and not after maxUnanswered lines in a
+        // row (2026-11-29, the owner: one unanswered line left her silent for good). A mutter asked for no answer.
         if (!pro.muttered) pro.ignored++;
-        log(`  spoke first and got no answer, so not chasing (waited ${Math.round(waited)} s${pro.muttered ? '; she only muttered, so not counted' : ''})`);
-        return;
+        pro.unanswered++;
+        pro.spokeUp = false;
+        if (pro.unanswered >= w.maxUnanswered) {
+          log(`  spoke first and got no answer ${pro.unanswered} times in a row, so quiet until they speak (waited ${Math.round(waited)} s)`);
+          return;
+        }
+        log(`  spoke first and got no answer (waited ${Math.round(waited)} s${pro.muttered ? '; she only muttered, so not counted as ignored' : ''}); waiting longer before the next`);
+        return schedule();
       }
       const gap = cfg.minGapSec * 1000 - (Date.now() - pro.lastAt);
       if (gap > 0) return set(() => fire(waited + gap / 1000), gap);
@@ -363,6 +373,7 @@ export class InitiativeModule implements NimbiModule {
         if (e.kind !== 'dropped') {
           pro.spokeUp = false;
           pro.ignored = 0;
+          pro.unanswered = 0;
         }
         // backchannels only, dropped short sounds, and short answers ("そう", "まあね") are thin; laughter is not
         if ((e.kind === 'turn' && contentAfterSmallTalk(e.text, phrases) >= 4) || e.laughed) pro.weak = 0;
@@ -402,6 +413,7 @@ export class InitiativeModule implements NimbiModule {
       pro.farewell = false;
       pro.spokeUp = false;
       pro.ignored = 0;
+      pro.unanswered = 0;
       pro.weak = 0;
     };
     ctx.bus.on('voice.left', callOver);

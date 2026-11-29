@@ -172,7 +172,7 @@ describe('speaking first', () => {
     expect((await s.proactive[0]!('silence'))?.note).toBe('つぶやく。');
     s.k.bus.emit('brain.said', { said: 'ねむ……', proactive: true, wait: 'short', via: 'voice' });
     await vi.advanceTimersByTimeAsync(5500);
-    expect(s.logs().at(-1)).toBe('  spoke first and got no answer, so not chasing (waited 5 s; she only muttered, so not counted)');
+    expect(s.logs().some((l) => l === '  spoke first and got no answer (waited 5 s; she only muttered, so not counted as ignored); waiting longer before the next')).toBe(true);
     await s.k.stop();
   });
 
@@ -184,20 +184,30 @@ describe('speaking first', () => {
     expect([t(0), t(3)]).toEqual([52, 87]);
   });
 
-  it('no answer to speaking first: no chasing, and the next wait doubles', async () => {
-    const s = setup({ minGapSec: 0 });
+  it('no answer to speaking first: she may again, later each time; after four in a row she waits for them', async () => {
+    // the dice low: each time she is asked, she speaks
+    const s = setup({ minGapSec: 0 }, { random: 0.1 });
     await s.k.start();
     s.said('short');
     await vi.advanceTimersByTimeAsync(5000);
     expect(s.state.spoke).toHaveLength(1);
     s.said('short'); // her line ended; the owner says nothing
     await vi.advanceTimersByTimeAsync(5000);
-    expect(s.logs().at(-1)).toBe('  spoke first and got no answer, so not chasing (waited 5 s)');
-    s.heard('dropped'); // a short sound: not an answer, but the timer starts again, twice as long
-    await vi.advanceTimersByTimeAsync(9900);
+    expect(s.logs().some((l) => /^ {2}spoke first and got no answer \(waited \d+ s\); waiting longer before the next$/.test(l))).toBe(true);
+    // the next comes, later (the wait doubled; the dice also shorten it a little)
+    await vi.advanceTimersByTimeAsync(6000);
     expect(s.state.spoke).toHaveLength(1);
-    await vi.advanceTimersByTimeAsync(200);
-    expect(s.logs().at(-1)).toBe('  spoke first and got no answer, so not chasing (waited 10 s)');
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(s.state.spoke).toHaveLength(2);
+    // more lines with no answer: then quiet until they speak
+    for (let i = 0; i < 3; i++) {
+      s.said('short');
+      await vi.advanceTimersByTimeAsync(100_000);
+    }
+    expect(s.logs().some((l) => l.includes('got no answer 4 times in a row, so quiet until they speak'))).toBe(true);
+    const spoken = s.state.spoke.length;
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(s.state.spoke).toHaveLength(spoken);
     await s.k.stop();
   });
 
