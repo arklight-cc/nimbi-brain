@@ -354,6 +354,13 @@ export class InitiativeModule implements NimbiModule {
 
     ctx.bus.on('brain.said', (e) => {
       if (e.via !== 'voice') return; // text has its own follow-up
+      // speaking first, she chose to say nothing (silent): she did not speak, so nothing goes unanswered
+      // (2026-11-29, the owner: two silent mutters in a row made the waits longer and longer)
+      if (e.proactive && !e.said.trim() && pro.spokeUp) {
+        pro.spokeUp = false;
+        pro.muttered = false;
+        log('  she chose to say nothing, so it is not counted as speaking first');
+      }
       pro.asked = !!question && !!e.said.trim() && question.test(e.said.trim());
       // 2026-11-28, the owner: counted from the question, so a follow-up too soon does not make the next one sooner
       if (pro.asked && !pro.askedAt) pro.askedAt = Date.now();

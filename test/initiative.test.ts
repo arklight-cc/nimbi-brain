@@ -176,6 +176,20 @@ describe('speaking first', () => {
     await s.k.stop();
   });
 
+  it('speaking first, she chose to say nothing: not counted as an unanswered line', async () => {
+    const s = setup({ minGapSec: 0 }, { random: 0.6 });
+    await s.k.start();
+    s.said('long');
+    await vi.advanceTimersByTimeAsync(26_400);
+    expect(s.state.spoke).toEqual(['silence']);
+    await s.proactive[0]!('silence');
+    s.k.bus.emit('brain.said', { said: '', proactive: true, move: 'silent', wait: 'short', via: 'voice' });
+    await vi.advanceTimersByTimeAsync(5500);
+    expect(s.logs()).toContain('  she chose to say nothing, so it is not counted as speaking first');
+    expect(s.logs().some((l) => l.startsWith('  spoke first and got no answer'))).toBe(false);
+    await s.k.stop();
+  });
+
   it('two ways to speak first: checking on them when not close, a topic more often when close', async () => {
     const w = persona.initiative!.chance;
     const c = (stage: number, quietSec: number) => Math.round(checkChance(w, { stage, quietSec, ignored: 0, unheard: false }) * 100);
