@@ -177,6 +177,38 @@ describe('sleeping', () => {
     await p.k.stop();
   });
 
+  it('sleep hold keeps her in a state whatever the clock says, for trying things; off lets the clock move her again', async () => {
+    const p = setup();
+    const body: string[] = [];
+    p.k.bus.on('body.state', ({ state }) => void body.push(state));
+    await p.k.start();
+    const run = async (...args: string[]) => {
+      const out: string[] = [];
+      const err: string[] = [];
+      const code = await p.k.commands.exec(['sleep', ...args].join(' '), { permissions: new Set(['control'] as const) }, { out: (l) => out.push(l), err: (l) => err.push(l) });
+      return { code, out, err };
+    };
+    expect((await run('hold', 'awake')).out[0]).toMatch(/^awake \(held\)/);
+    // through her whole night, and told to sleep: awake
+    await vi.advanceTimersByTimeAsync(8 * HOUR);
+    p.k.bus.emit('brain.said', { said: 'もう寝るね、おやすみ', proactive: false, act: 'sleep', via: 'text' });
+    expect(p.sleep().state).toBe('awake');
+    expect((await run('now')).code).toBe(1);
+    expect(p.sleep().state).toBe('awake');
+    // held asleep, then let go
+    await run('hold', 'asleep');
+    expect(p.sleep().asleep).toBe(true);
+    expect(body.at(-1)).toBe('asleep');
+    await vi.advanceTimersByTimeAsync(10 * HOUR);
+    expect(p.sleep().asleep).toBe(true);
+    expect((await run('hold', 'sideways')).code).toBe(2);
+    // let go at 16:00, held asleep since 6:00: past her eight hours, she wakes within the minute
+    expect((await run('hold', 'off')).out[0]).not.toContain('(held)');
+    await vi.advanceTimersByTimeAsync(2 * 60_000);
+    expect(p.sleep().state).toBe('awake');
+    await p.k.stop();
+  });
+
   it('woken from a dream she remembers it, and the first reply is told (as a dream, blurred while groggy)', async () => {
     const p = setup({ stage: 3, random: 0.3, llm: '夢の中で、ペンギンと数学の宿題をしていた。' });
     await p.k.start();

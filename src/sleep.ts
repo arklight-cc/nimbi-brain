@@ -209,7 +209,10 @@ export class SleepModule implements NimbiModule {
     };
     /** Told once with the next reply after waking. */
     let wokeNote = '';
+    /** A state the sleep command holds her in (for trying things), whatever the clock says; not kept over a restart. */
+    let held: SleepState | null = null;
     const set = (state: SleepState, why: string) => {
+      if (held && state !== held) return;
       st.state = state;
       keep();
       status()?.set(state === 'awake' || state === 'groggy' ? 'online' : 'idle');
@@ -323,6 +326,8 @@ export class SleepModule implements NimbiModule {
     const check = () => {
       const t = now();
       remind(t);
+      // held by the sleep command: nothing moves her
+      if (held) return;
       if (st.state === 'awake') {
         const e = energy();
         // a promise within the hour, or under way (its first hour): she stays up for it
@@ -422,7 +427,7 @@ export class SleepModule implements NimbiModule {
 
     // she went to bed (sleep at the end of the header): after her line, out of the call if she is in one, and asleep
     ctx.bus.on('brain.said', (e) => {
-      if (e.act !== 'sleep' || st.state !== 'awake') return;
+      if (e.act !== 'sleep' || st.state !== 'awake' || held) return;
       const go = () => {
         if (inCall() && ctx.services.has('presence')) ctx.services.get('presence').leave('she went to bed');
         goToBed('she said good night and went to bed');
@@ -465,11 +470,29 @@ export class SleepModule implements NimbiModule {
 
     ctx.commands.register({
       name: 'sleep',
-      summary: 'show or change her sleep (sleep now, wake, clock: her body clock back to usual, or show energy and hours)',
-      usage: 'sleep [now | bed | wake | clock]',
+      summary: 'show or change her sleep (sleep now, wake, clock: her body clock back to usual, hold: keep her in a state for trying things, or show energy and hours)',
+      usage: 'sleep [now | bed | wake | clock | hold awake|bed|asleep|groggy|dozing|off]',
       permission: 'control',
-      run: ({ args, out }) => {
-        if (args[0] === 'now') fallAsleep('the sleep command');
+      run: ({ args, out, err }) => {
+        if (args[0] === 'hold') {
+          const want = args[1];
+          if (want === 'off') {
+            if (held) log(`no longer held ${held} (the sleep command): her clock and her energy move her again`);
+            held = null;
+          } else if (want === 'awake' || want === 'bed' || want === 'asleep' || want === 'groggy' || want === 'dozing') {
+            held = null;
+            if (want === 'asleep' || want === 'dozing') st.sleepStart = now();
+            else st.awakeSince = now();
+            set(want, 'held by the sleep command');
+            held = want;
+          } else {
+            err('sleep hold wants: awake, bed, asleep, groggy, dozing or off');
+            return 2;
+          }
+        } else if (held && args[0]) {
+          err(`held ${held}: sleep hold off first`);
+          return 1;
+        } else if (args[0] === 'now') fallAsleep('the sleep command');
         else if (args[0] === 'bed') goToBed('the sleep command');
         else if (args[0] === 'wake') wake('the sleep command');
         // her body clock back to the usual hours at once
@@ -479,7 +502,7 @@ export class SleepModule implements NimbiModule {
           log('her body clock back to her usual hours (the sleep command)');
         }
         const u = usualWindow();
-        out(`${st.state}; energy ${Math.round(energy() * 100)}% (awake ${((now() - st.awakeSince) / HOUR).toFixed(1)} h); her bedtime now ${fmt(bedtime())} (usually ${u[0]}:00), ${cfg.hours} h${st.state === 'asleep' || st.state === 'dozing' ? `; wakes at ${new Date(wakeAt()).toLocaleTimeString()}` : ''}`);
+        out(`${st.state}${held ? ' (held)' : ''}; energy ${Math.round(energy() * 100)}% (awake ${((now() - st.awakeSince) / HOUR).toFixed(1)} h); her bedtime now ${fmt(bedtime())} (usually ${u[0]}:00), ${cfg.hours} h${st.state === 'asleep' || st.state === 'dozing' ? `; wakes at ${new Date(wakeAt()).toLocaleTimeString()}` : ''}`);
         const p = nextPlan();
         if (p) out(`next promise: "${p.what}" at ${new Date(p.at).toLocaleString()}`);
       },
