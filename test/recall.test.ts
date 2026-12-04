@@ -155,7 +155,7 @@ describe('recalling', () => {
     await vi.advanceTimersByTimeAsync(24 * 3_600_000); // 0.125: gone
     expect((await m.sources[0]!('ねえ'))?.relation).not.toContain('残っている');
     await m.k.stop();
-  });
+  }, 20_000); // slow on the Windows runner (over 5 s there)
 
   it('a secret: kept with who told it; to someone else it comes marked, with its words to stop at; to them, plainly', async () => {
     const m = setup({ extraction: () => ({ events: [event('歯医者', 1, 2, { secret: true, details: ['親知らず'] })], facts: [], characterFacts: [], closed: [], skipped: [] }) });
