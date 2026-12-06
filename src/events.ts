@@ -13,6 +13,8 @@ export interface PersonaService {
   readonly persona: Persona;
   readonly lang: Lang;
   readonly settings: PersonaSettings;
+  /** The character's icon file (icon.png in the persona), or null. */
+  readonly icon: string | null;
 }
 
 declare module '@arklight/nimbi-kernel' {

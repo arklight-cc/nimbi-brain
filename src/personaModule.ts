@@ -1,4 +1,5 @@
-import { join } from 'node:path';
+import { existsSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import { parseSection, z, type ModuleContext, type NimbiModule } from '@arklight/nimbi-kernel';
 import type { PersonaService } from './events.ts';
 import { loadLang } from './lang.ts';
@@ -25,6 +26,18 @@ export const personaConfigSchema = z.object({
 });
 export type PersonaSettings = z.output<typeof personaConfigSchema>;
 
+/**
+ * The character's icon (docs/DESIGN.md §4.2): icon.png in the persona's language folder, else beside it at the
+ * top of the persona repository. An absolute path, or null when there is none.
+ */
+export function findIcon(dir: string): string | null {
+  for (const d of [dir, dirname(resolve(dir))]) {
+    const f = resolve(d, 'icon.png');
+    if (existsSync(f)) return f;
+  }
+  return null;
+}
+
 /** Loads the persona and the language pack once and provides them as `persona` to the other brain modules. */
 export class PersonaModule implements NimbiModule {
   readonly id = 'brain.persona';
@@ -37,9 +50,20 @@ export class PersonaModule implements NimbiModule {
     const persona = loadPersona(settings.dir);
     const lang = loadLang(settings.langDir);
     if (persona.lang !== lang.code) throw new Error(`the persona is written in "${persona.lang}" but the language pack is "${lang.code}"`);
-    const service: PersonaService = { persona, lang, settings };
+    const icon = findIcon(settings.dir);
+    const service: PersonaService = { persona, lang, settings, icon };
     ctx.services.provide('persona', service);
-    ctx.log.info(`persona: ${settings.dir} (${persona.lang})`);
+    ctx.commands.register({
+      name: 'icon',
+      summary: "show where the character's icon is (icon.png in the persona)",
+      description: 'Prints the path of the icon file, for the tray, the GUI and the Discord avatar. Fails when the persona has none.',
+      permission: 'observe',
+      run: ({ out }) => {
+        if (!icon) throw new Error(`the persona has no icon.png (put one in ${resolve(settings.dir)} or the folder above it)`);
+        out(icon);
+      },
+    });
+    ctx.log.info(`persona: ${settings.dir} (${persona.lang})${icon ? '' : ', no icon'}`);
   }
 
   async stop(): Promise<void> {}
