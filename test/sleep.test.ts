@@ -177,6 +177,21 @@ describe('sleeping', () => {
     await p.k.stop();
   });
 
+  it('tells a module started after it (the body) her state again', async () => {
+    const p = setup();
+    const body: string[] = [];
+    p.k.bus.on('body.state', ({ state }) => void body.push(state));
+    await p.k.start();
+    const before = body.length;
+    p.k.bus.emit('module.started', { id: 'body' });
+    expect(body.length).toBe(before + 1);
+    expect(body.at(-1)).toBe('awake');
+    await p.k.stop();
+    // stopped: no more
+    p.k.bus.emit('module.started', { id: 'body' });
+    expect(body.length).toBe(before + 1);
+  });
+
   it('sleep hold keeps her in a state whatever the clock says, for trying things; off lets the clock move her again', async () => {
     const p = setup();
     const body: string[] = [];

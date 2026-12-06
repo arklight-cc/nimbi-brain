@@ -172,6 +172,7 @@ export class SleepModule implements NimbiModule {
   readonly needs = ['persona'];
   readonly wants = ['memory', 'status', 'voice', 'talk', 'textAsk', 'liveliness', 'presence', 'mood', 'llm'];
   private timer: ReturnType<typeof setInterval> | null = null;
+  private offStarted: (() => void) | null = null;
   private readonly now: () => number;
   private readonly random: () => number;
 
@@ -519,9 +520,15 @@ export class SleepModule implements NimbiModule {
     });
     log(`sleeping ${cfg.hours} h a day (usually from ${usualWindow()[0]}:00${cfg.window ? '' : ', the owner\'s quietest hours'}; her bedtime now ${fmt(bedtime())}); now ${st.state}`);
     ctx.bus.emit('body.state', { state: bodyState(st.state) });
+    // a module started after this one (the body, whose thread works out her pose) missed that: told again
+    this.offStarted = ctx.bus.on('module.started', ({ id }) => {
+      if (id !== this.id) ctx.bus.emit('body.state', { state: bodyState(st.state) });
+    });
   }
 
   async stop(): Promise<void> {
+    this.offStarted?.();
+    this.offStarted = null;
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
   }
