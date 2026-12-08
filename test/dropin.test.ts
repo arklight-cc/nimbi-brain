@@ -8,7 +8,7 @@ import { askWaitMs, DropInModule, loadPersona, PersonaModule, wantToJoin, type C
 const fixtures = join('test', 'fixtures');
 const persona = loadPersona(join(fixtures, 'persona-ja'));
 const w = persona.presence!.dropIn;
-const provider = (id: string, impl: unknown): NimbiModule => ({ id, provides: [id], needs: [], start: async (ctx) => ctx.services.provide(id as never, impl as never), stop: async () => {} });
+const provider = (id: string, impl: unknown): NimbiModule => ({ id, provides: [id], start: async (ctx) => ctx.services.provide(id as never, impl as never), stop: async () => {} });
 
 describe('how much she wants to join', () => {
   it('closer, longer apart and chatting lately raise it; night and being turned down lower it', () => {

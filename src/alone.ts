@@ -40,8 +40,7 @@ export class AloneModule implements NimbiModule {
   readonly id = 'brain.alone';
   readonly configSection = 'alone';
   readonly provides = [];
-  readonly needs = ['persona'];
-  readonly wants = ['llm', 'memory', 'talk', 'voice', 'sleep'];
+  readonly wants = ['persona', 'llm', 'memory', 'talk', 'voice', 'sleep'];
   private timer: ReturnType<typeof setInterval> | null = null;
   private readonly now: () => number;
   private readonly random: () => number;

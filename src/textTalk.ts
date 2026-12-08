@@ -166,8 +166,9 @@ export class TextTalkModule implements NimbiModule {
   readonly id = 'brain.text';
   readonly configSection = 'text';
   readonly provides = ['textAsk'];
-  readonly needs = ['persona', 'talk', 'llm'];
-  readonly wants = ['text', 'presence', 'voice', 'memory'];
+  // the text conversation goes with the conversation (talk, which has the language model): without it this
+  // module does nothing
+  readonly wants = ['persona', 'talk', 'llm', 'text', 'presence', 'voice', 'memory'];
   private readonly timers = new Set<ReturnType<typeof setTimeout>>();
   private readonly random: () => number;
 
@@ -177,6 +178,10 @@ export class TextTalkModule implements NimbiModule {
 
   async start(ctx: ModuleContext): Promise<void> {
     const cfg = parseSection(textTalkConfigSchema, ctx.config, 'text');
+    if (!ctx.services.has('talk') || !ctx.services.has('llm')) {
+      ctx.log.info('the text conversation is off: no conversation (talk) or language model');
+      return;
+    }
     const { persona, lang, settings } = ctx.services.get('persona');
     const t = persona.text;
     if (!t) throw new Error('the persona has no [text], which the text conversation needs');

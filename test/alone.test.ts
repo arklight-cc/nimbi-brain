@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AloneModule, PersonaModule, type ContextSource } from '../src/index.ts';
 
 const fixtures = join('test', 'fixtures');
-const provider = (id: string, impl: unknown): NimbiModule => ({ id, provides: [id], needs: [], start: async (ctx) => ctx.services.provide(id as never, impl as never), stop: async () => {} });
+const provider = (id: string, impl: unknown): NimbiModule => ({ id, provides: [id], start: async (ctx) => ctx.services.provide(id as never, impl as never), stop: async () => {} });
 const MIN = 60_000;
 
 describe('time alone', () => {

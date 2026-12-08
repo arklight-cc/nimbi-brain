@@ -8,7 +8,7 @@ import { Dialogue, loadLang, loadPersona, MemoryModule, PersonaModule, moreChanc
 const fixtures = join('test', 'fixtures');
 const persona = loadPersona(join(fixtures, 'persona-ja'));
 const lang = loadLang(join(fixtures, 'lang-ja'));
-const provider = (id: string, impl: unknown): NimbiModule => ({ id, provides: [id], needs: [], start: async (ctx) => ctx.services.provide(id as never, impl as never), stop: async () => {} });
+const provider = (id: string, impl: unknown): NimbiModule => ({ id, provides: [id], start: async (ctx) => ctx.services.provide(id as never, impl as never), stop: async () => {} });
 const DM: TextPlace = { kind: 'dm' };
 const OWNER = { id: 'owner', name: 'あなた', owner: true };
 const CH: TextPlace = { kind: 'channel', channelId: 'ch1', name: 'general' };

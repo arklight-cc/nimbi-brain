@@ -133,7 +133,7 @@ function fakeLlm(replies: Record<string, string>, seen: LlmRequest[]): LlmProvid
   };
 }
 
-const provider = (id: string, impl: unknown): NimbiModule => ({ id, provides: [id], needs: [], start: async (ctx) => ctx.services.provide(id as never, impl as never), stop: async () => {} });
+const provider = (id: string, impl: unknown): NimbiModule => ({ id, provides: [id], start: async (ctx) => ctx.services.provide(id as never, impl as never), stop: async () => {} });
 
 async function setup(replies: Record<string, string> = {}, talk: Record<string, unknown> = {}, o: { memory?: boolean; tts?: unknown; sleep?: unknown } = {}) {
   let t = 0;

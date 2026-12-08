@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryModule, PersonaModule, RecallModule, type ContextSource, type ProactiveSource } from '../src/index.ts';
 
 const fixtures = join('test', 'fixtures');
-const provider = (id: string, impl: unknown): NimbiModule => ({ id, provides: [id], needs: [], start: async (ctx) => ctx.services.provide(id as never, impl as never), stop: async () => {} });
+const provider = (id: string, impl: unknown): NimbiModule => ({ id, provides: [id], start: async (ctx) => ctx.services.provide(id as never, impl as never), stop: async () => {} });
 
 /** Vectors by topic word: texts about the same thing are close. */
 const WORDS = ['歯医者', '料理', '猫'];

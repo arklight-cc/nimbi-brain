@@ -88,8 +88,9 @@ export class PresenceModule implements NimbiModule {
   readonly id = 'brain.presence';
   readonly configSection = 'presence';
   readonly provides = ['presence'];
-  readonly needs = ['persona', 'talk', 'hearing', 'speech'];
-  readonly wants = ['voice', 'memory', 'liveliness'];
+  // being in calls goes with the conversation (talk): without it this module does nothing. Without hearing she
+  // does not listen before a word when she comes in; without speech she says nothing aloud.
+  readonly wants = ['persona', 'talk', 'hearing', 'speech', 'voice', 'memory', 'liveliness'];
   private interval: ReturnType<typeof setInterval> | null = null;
   private readonly timers = new Set<ReturnType<typeof setTimeout>>();
   private readonly random: () => number;
@@ -103,6 +104,10 @@ export class PresenceModule implements NimbiModule {
 
   async start(ctx: ModuleContext): Promise<void> {
     const cfg = parseSection(presenceConfigSchema, ctx.config, 'presence');
+    if (!ctx.services.has('talk')) {
+      ctx.log.info('being in calls is off: no conversation (talk)');
+      return;
+    }
     if (cfg.stay === 'always' && !cfg.voiceChannelId) throw new Error('presence.stay = "always" needs presence.voiceChannelId');
     const { persona, lang } = ctx.services.get('persona');
     if (!persona.presence) throw new Error('the persona has no [presence], which leaving calls needs');
@@ -110,8 +115,8 @@ export class PresenceModule implements NimbiModule {
     if (!lang.phrases) throw new Error(`the language pack "${lang.code}" has no [phrases]`);
     const phrases = lang.phrases;
     const talk = ctx.services.get('talk');
-    const hearing = ctx.services.get('hearing');
-    const speech = ctx.services.get('speech');
+    const hearing = ctx.services.has('hearing') ? ctx.services.get('hearing') : null;
+    const speech = ctx.services.has('speech') ? ctx.services.get('speech') : null;
     const voice = (): VoiceService | null => (ctx.services.has('voice') ? ctx.services.get('voice') : null);
     const log = (m: string) => ctx.log.info(m);
     const rnd = this.random;
@@ -179,7 +184,7 @@ export class PresenceModule implements NimbiModule {
         .sort((a, b) => b[1].joins - a[1].joins || b[1].lastAt - a[1].lastAt)[0];
       return best ? { channelId: best[0], name: best[1].name } : null;
     };
-    const quiet = () => !hearing.speaking && !talk.busy && !speech.playing;
+    const quiet = () => !hearing?.speaking && !talk.busy && !speech?.playing;
 
     // a marker that she is in a call: after a restart she joins again only if she was in one (2026-11-20)
     // (kept in state.db; taken over from in-call.json once)
@@ -245,7 +250,7 @@ export class PresenceModule implements NimbiModule {
       const look = () => {
         st.greet = later(() => {
           st.greet = null;
-          if (joined() === null) return;
+          if (joined() === null || !hearing) return;
           const r = hearing.room();
           busiest = Math.max(busiest, r.busy);
           quietFor = r.talking === 0 && quiet() ? quietFor + 1 : 0;
@@ -268,7 +273,7 @@ export class PresenceModule implements NimbiModule {
       cancelGreeting();
       st.leave = stopTimer(st.leave);
       talk.interrupt();
-      speech.clear();
+      speech?.clear();
       clearMarker();
       endCall(why, reason);
     };

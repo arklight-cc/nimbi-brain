@@ -24,7 +24,7 @@ export function nextMood(now: number, feeling: string, m: Persona['mood']): numb
 export class MoodModule implements NimbiModule {
   readonly id = 'brain.mood';
   readonly provides = ['mood', 'liveliness'];
-  readonly needs = ['persona'];
+  readonly wants = ['persona'];
   private value = 0;
   private readonly now: () => number;
 

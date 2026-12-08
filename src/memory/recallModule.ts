@@ -16,8 +16,7 @@ export const RECALL_WAIT_MS = 400;
 export class RecallModule implements NimbiModule {
   readonly id = 'brain.recall';
   readonly provides = [];
-  readonly needs = ['persona', 'memory', 'talk'];
-  readonly wants = ['embed'];
+  readonly wants = ['persona', 'memory', 'talk', 'embed'];
   private readonly now: () => number;
 
   constructor(opts: { now?: () => number } = {}) {
@@ -25,6 +24,10 @@ export class RecallModule implements NimbiModule {
   }
 
   async start(ctx: ModuleContext): Promise<void> {
+    if (!ctx.services.has('memory') || !ctx.services.has('talk')) {
+      ctx.log.info('recall is off: no memory or conversation (talk)');
+      return;
+    }
     const memory = ctx.services.get('memory');
     const talk = ctx.services.get('talk');
     const { lang, settings, persona } = ctx.services.get('persona');

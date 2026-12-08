@@ -8,7 +8,7 @@ import { holdChance, loadPersona, nextByeTurns, PersonaModule, PresenceModule, t
 const fixtures = join('test', 'fixtures');
 const persona = loadPersona(join(fixtures, 'persona-ja'));
 const owner: Session = { permissions: new Set(['observe', 'talk', 'control', 'memory']) };
-const provider = (id: string, impl: unknown): NimbiModule => ({ id, provides: [id], needs: [], start: async (ctx) => ctx.services.provide(id as never, impl as never), stop: async () => {} });
+const provider = (id: string, impl: unknown): NimbiModule => ({ id, provides: [id], start: async (ctx) => ctx.services.provide(id as never, impl as never), stop: async () => {} });
 
 function setup(config: Record<string, unknown> = {}, o: { random?: number | (() => number); dataRoot?: string; lively?: number } = {}) {
   const s = { channel: null as string | null, owner: 'c1' as string | null, busy: false, speaking: false, playing: false, spoke: [] as string[], calls: [] as string[], others: {} as Record<string, string[]>, room: { talking: 0, speakers: 0, busy: 0, overlap: 0, loudDb: -100 } };

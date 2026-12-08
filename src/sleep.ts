@@ -169,8 +169,7 @@ export class SleepModule implements NimbiModule {
   readonly id = 'brain.sleep';
   readonly configSection = 'sleep';
   readonly provides = ['sleep'];
-  readonly needs = ['persona'];
-  readonly wants = ['memory', 'status', 'voice', 'talk', 'textAsk', 'liveliness', 'presence', 'mood', 'llm'];
+  readonly wants = ['persona', 'memory', 'status', 'voice', 'talk', 'textAsk', 'liveliness', 'presence', 'mood', 'llm'];
   private timer: ReturnType<typeof setInterval> | null = null;
   private offStarted: (() => void) | null = null;
   private readonly now: () => number;

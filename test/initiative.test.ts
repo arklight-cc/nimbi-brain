@@ -8,7 +8,7 @@ import { checkChance, contentAfterSmallTalk, mutterChance, pursueWait, usualPace
 const fixtures = join('test', 'fixtures');
 const persona = loadPersona(join(fixtures, 'persona-ja'));
 const lang = loadLang(join(fixtures, 'lang-ja'));
-const provider = (id: string, impl: unknown): NimbiModule => ({ id, provides: [id], needs: [], start: async (ctx) => ctx.services.provide(id as never, impl as never), stop: async () => {} });
+const provider = (id: string, impl: unknown): NimbiModule => ({ id, provides: [id], start: async (ctx) => ctx.services.provide(id as never, impl as never), stop: async () => {} });
 
 function setup(config: Record<string, unknown> = {}, o: { score?: string; random?: number } = {}) {
   const state = { busy: false, speaking: false, playing: false, channel: 'c1' as string | null, owner: 'c1' as string | null, spoke: [] as string[] };

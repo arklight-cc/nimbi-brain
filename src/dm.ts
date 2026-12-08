@@ -160,8 +160,7 @@ export class DmModule implements NimbiModule {
   readonly id = 'brain.dm';
   readonly configSection = 'dm';
   readonly provides = [];
-  readonly needs = ['persona', 'talk', 'memory'];
-  readonly wants = ['text', 'voice'];
+  readonly wants = ['persona', 'talk', 'memory', 'text', 'voice'];
   private readonly timers = new Set<ReturnType<typeof setTimeout> | ReturnType<typeof setInterval>>();
   private readonly now: () => number;
   private readonly random: () => number;
@@ -173,6 +172,10 @@ export class DmModule implements NimbiModule {
 
   async start(ctx: ModuleContext): Promise<void> {
     const cfg = parseSection(dmConfigSchema, ctx.config, 'dm');
+    if (!ctx.services.has('talk') || !ctx.services.has('memory')) {
+      ctx.log.info('writing first by DM is off: no conversation (talk) or memory');
+      return;
+    }
     const { persona } = ctx.services.get('persona');
     const t = persona.dm;
     if (!t) throw new Error('the persona has no [dm], which speaking first by DM needs');

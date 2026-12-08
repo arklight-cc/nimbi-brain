@@ -117,8 +117,7 @@ export class MemoryModule implements NimbiModule {
   readonly id = 'brain.memory';
   readonly configSection = 'memory';
   readonly provides = ['memory'];
-  readonly needs = ['persona'];
-  readonly wants = ['llm', 'embed'];
+  readonly wants = ['persona', 'llm', 'embed'];
   private readonly ac = new AbortController();
   private interval: ReturnType<typeof setInterval> | null = null;
   private log: ConversationLog | null = null;

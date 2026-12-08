@@ -43,7 +43,6 @@ export class PersonaModule implements NimbiModule {
   readonly id = 'brain.persona';
   readonly configSection = 'persona';
   readonly provides = ['persona'];
-  readonly needs = [];
 
   async start(ctx: ModuleContext): Promise<void> {
     const settings = parseSection(personaConfigSchema, ctx.config, 'persona');

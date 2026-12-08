@@ -41,8 +41,7 @@ export class DropInModule implements NimbiModule {
   readonly id = 'brain.dropin';
   readonly configSection = 'dropIn';
   readonly provides = [];
-  readonly needs = ['persona', 'textAsk'];
-  readonly wants = ['voice', 'memory', 'presence'];
+  readonly wants = ['persona', 'textAsk', 'voice', 'memory', 'presence'];
   private timer: ReturnType<typeof setInterval> | null = null;
   private readonly random: () => number;
   private readonly now: () => number;
@@ -54,6 +53,10 @@ export class DropInModule implements NimbiModule {
 
   async start(ctx: ModuleContext): Promise<void> {
     const cfg = parseSection(dropInConfigSchema, ctx.config, 'dropIn');
+    if (!ctx.services.has('textAsk')) {
+      ctx.log.info('not joining calls on her own: no text conversation (textAsk)');
+      return;
+    }
     const { persona } = ctx.services.get('persona');
     const pr = persona.presence;
     if (!cfg.on || !pr?.askNote) {

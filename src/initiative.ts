@@ -121,8 +121,9 @@ export class InitiativeModule implements NimbiModule {
   readonly id = 'brain.initiative';
   readonly configSection = 'initiative';
   readonly provides = [];
-  readonly needs = ['persona', 'talk', 'hearing', 'speech', 'llm'];
-  readonly wants = ['voice', 'memory', 'liveliness'];
+  // speaking first is aloud: without the conversation (talk), speech or the language model it is off and the
+  // module does nothing; without hearing she does not wait for others to stop
+  readonly wants = ['persona', 'talk', 'hearing', 'speech', 'llm', 'voice', 'memory', 'liveliness'];
   private timer: ReturnType<typeof setTimeout> | null = null;
   private readonly random: () => number;
 
@@ -132,13 +133,18 @@ export class InitiativeModule implements NimbiModule {
 
   async start(ctx: ModuleContext): Promise<void> {
     const cfg = parseSection(initiativeConfigSchema, ctx.config, 'initiative');
+    const off = ['talk', 'speech', 'llm'].filter((s) => !ctx.services.has(s as 'talk'));
+    if (off.length) {
+      ctx.log.info(`speaking first is off: no ${off.join(', ')}`);
+      return;
+    }
     const { persona, lang } = ctx.services.get('persona');
     const text = persona.initiative;
     const phrases = lang.phrases;
     if (!text) throw new Error('the persona has no [initiative], which speaking first needs');
     if (!phrases) throw new Error(`the language pack "${lang.code}" has no [phrases], which speaking first needs`);
     const talk = ctx.services.get('talk');
-    const hearing = ctx.services.get('hearing');
+    const hearing = ctx.services.has('hearing') ? ctx.services.get('hearing') : null;
     const speech = ctx.services.get('speech');
     const llm = ctx.services.get('llm').forRole('dialogue');
     const voice = () => (ctx.services.has('voice') ? ctx.services.get('voice') : null);
@@ -229,7 +235,7 @@ export class InitiativeModule implements NimbiModule {
       const v = voice();
       return !!v && v.channelId !== null && v.ownerChannel() === v.channelId;
     };
-    const someoneTalking = () => hearing.speaking || talk.busy || speech.playing;
+    const someoneTalking = () => !!hearing?.speaking || talk.busy || speech.playing;
 
     const schedule = () => {
       cancel();

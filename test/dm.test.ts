@@ -8,7 +8,7 @@ import { decideDm, dmChance, Dialogue, dmConfigSchema, DmModule, EMPTY_DM_STATE,
 const fixtures = join('test', 'fixtures');
 const persona = loadPersona(join(fixtures, 'persona-ja'));
 const lang = loadLang(join(fixtures, 'lang-ja'));
-const provider = (id: string, impl: unknown): NimbiModule => ({ id, provides: [id], needs: [], start: async (ctx) => ctx.services.provide(id as never, impl as never), stop: async () => {} });
+const provider = (id: string, impl: unknown): NimbiModule => ({ id, provides: [id], start: async (ctx) => ctx.services.provide(id as never, impl as never), stop: async () => {} });
 const owner: Session = { permissions: new Set(['observe', 'talk', 'control', 'memory']) };
 const H = 3_600_000;
 const D = 24 * H;

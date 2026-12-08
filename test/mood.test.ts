@@ -60,7 +60,11 @@ describe('the persona module', () => {
     const dir = mkdtempSync(join(tmpdir(), 'lang-'));
     writeFileSync(join(dir, 'lang.toml'), 'code = "en"\ntime = "x"\n[sentences]\nend = "."\nstops = "."\nphrase = "."\n[date]\nweekdays = ["Su","Mo","Tu","We","Th","Fr","Sa"]\nformat = "x"\n[speaker]\nopen = "["\nclose = "]"\n');
     const k = brain({ persona: { dir: join(fixtures, 'persona-ja'), langDir: dir } });
-    await expect(k.start()).rejects.toThrow('the persona is written in "ja" but the language pack is "en"');
+    await k.start();
+    const persona = k.status().find((m) => m.id === 'brain.persona')!;
+    expect(persona.state).toBe('failed');
+    expect(persona.why).toContain('the persona is written in "ja" but the language pack is "en"');
+    await k.stop();
   });
 
   it('a mood shift for a feeling the persona does not list is an error', () => {

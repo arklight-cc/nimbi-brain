@@ -7,7 +7,7 @@ import { bodyState, planAt, energyOf, loadPersona, PersonaModule, planTime, quie
 
 const fixtures = join('test', 'fixtures');
 const w = loadPersona(join(fixtures, 'persona-ja')).sleep!;
-const provider = (id: string, impl: unknown): NimbiModule => ({ id, provides: [id], needs: [], start: async (ctx) => ctx.services.provide(id as never, impl as never), stop: async () => {} });
+const provider = (id: string, impl: unknown): NimbiModule => ({ id, provides: [id], start: async (ctx) => ctx.services.provide(id as never, impl as never), stop: async () => {} });
 const HOUR = 3_600_000;
 
 describe('energy, waking, and her hours', () => {

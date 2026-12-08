@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConversationLog, MemoryModule, MemoryStore, PersonaModule } from '../src/index.ts';
 
 const fixtures = join('test', 'fixtures');
-const provider = (id: string, impl: unknown): NimbiModule => ({ id, provides: [id], needs: [], start: async (ctx) => ctx.services.provide(id as never, impl as never), stop: async () => {} });
+const provider = (id: string, impl: unknown): NimbiModule => ({ id, provides: [id], start: async (ctx) => ctx.services.provide(id as never, impl as never), stop: async () => {} });
 
 /** answer: what the memory model returns for each request. */
 function setup(config: Record<string, unknown> = {}, dataRoot = mkdtempSync(join(tmpdir(), 'memory-')), answer?: (req: LlmJsonRequest<unknown>) => unknown) {
