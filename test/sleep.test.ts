@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Kernel, type NimbiModule } from '@arklight/nimbi-kernel';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { bodyState, energyOf, loadPersona, PersonaModule, planTime, quietestHours, settleBedtime, shiftBedtime, sinceBedtime, SleepModule, wakeChance, type ContextSource, type Plan } from '../src/index.ts';
+import { bodyState, planAt, energyOf, loadPersona, PersonaModule, planTime, quietestHours, settleBedtime, shiftBedtime, sinceBedtime, SleepModule, wakeChance, type ContextSource, type Plan } from '../src/index.ts';
 
 const fixtures = join('test', 'fixtures');
 const w = loadPersona(join(fixtures, 'persona-ja')).sleep!;
@@ -57,19 +57,23 @@ describe('sleeping', () => {
   function setup(o: { stage?: number; plans?: Plan[]; random?: number; llm?: string } = {}) {
     const s = { status: [] as string[], states: [] as string[], writes: [] as string[], channel: null as string | null };
     const contexts: ContextSource[] = [];
+    const list: Plan[] = [...(o.plans ?? [])];
     const k = new Kernel({ config: { persona: { dir: join(fixtures, 'persona-ja'), langDir: join(fixtures, 'lang-ja') }, sleep: { window: [2, 10] } }, dataRoot: mkdtempSync(join(tmpdir(), 'sleep-')) });
     k.add(
       new PersonaModule(),
       new SleepModule({ random: () => o.random ?? 0.5 }),
       provider('status', { current: 'online', set: (x: string) => s.status.push(x) }),
       provider('voice', { get channelId() { return s.channel; }, ownerChannel: () => null }),
-      provider('memory', { settings: { ownerId: 'owner' }, log: null, store: { events: () => [] }, plans: (who?: string) => (o.plans ?? []).filter((p) => !who || p.with === who), stageIndex: () => o.stage ?? 0, names: () => ({}) }),
+      provider('memory', { settings: { ownerId: 'owner' }, log: null, store: { events: () => [] }, plans: (who?: string) => list.filter((p) => !who || p.with === who), addPlan: (p: Plan) => list.push(p), dropPlan: (p: Plan) => {
+        const i = list.findIndex((q) => q.with === p.with && q.what === p.what && q.at === p.at);
+        return i >= 0 && list.splice(i, 1).length > 0;
+      }, stageIndex: () => o.stage ?? 0, names: () => ({ owner: 'あなた' }) }),
       provider('talk', { addContext: (c: ContextSource) => contexts.push(c), addProactiveContext: () => {} }),
       ...(o.llm ? [provider('llm', { forRole: () => ({ async *stream() { yield o.llm!; } }) })] : []),
       provider('textAsk', { write: async (_p: unknown, _v: unknown, note: string) => (s.writes.push(note), true) }),
     );
     k.bus.on('brain.sleep', ({ state }) => void s.states.push(state));
-    return { k, s, contexts, sleep: () => k.services.get('sleep'), logs: () => k.logs.recent().map((r) => r.msg) };
+    return { k, s, list, contexts, sleep: () => k.services.get('sleep'), logs: () => k.logs.recent().map((r) => r.msg) };
   }
 
   it('falls asleep in her hours (a moon), and wakes after eight, told she slept', async () => {
@@ -234,5 +238,32 @@ describe('sleeping', () => {
     expect((await p.contexts[0]!('x'))?.note).toBe('寝ぼけ夢: 夢の中で、ペンギンと数学の宿題をしていた。寝ぼけ。');
     expect(p.logs().some((l) => l.includes('she remembers a dream'))).toBe(true);
     await p.k.stop();
+  });
+
+  it('the GUI lists promises as JSON, adds one with the owner and forgets one', async () => {
+    const p = setup();
+    await p.k.start();
+    const out: string[] = [];
+    const io = { out: (l: string) => out.push(l), err: (l: string) => out.push(`ERR ${l}`) };
+    const me = { permissions: new Set(['observe', 'memory']) } as never;
+    expect(await p.k.commands.exec('plan add 2026-12-20T19:30 映画を見る', me, io)).toBe(0);
+    expect(await p.k.commands.exec('plan add 2026-12-24 ケーキ', me, io)).toBe(0);
+    expect(await p.k.commands.exec('plan add 2026-02-30 だめ', me, io)).toBe(1);
+    out.length = 0;
+    expect(await p.k.commands.exec('plans --json', me, io)).toBe(0);
+    const rows = out.map((l) => JSON.parse(l) as { at: number; dayOnly: boolean; what: string; name: string });
+    expect(rows.map((r) => [r.what, r.dayOnly, r.name])).toEqual([['映画を見る', false, 'あなた'], ['ケーキ', true, 'あなた']]);
+    expect(new Date(rows[0]!.at).getHours()).toBe(19);
+    expect(await p.k.commands.exec(`plan drop ${rows[0]!.at} 映画を見る`, me, io)).toBe(0);
+    expect(await p.k.commands.exec(`plan drop ${rows[0]!.at} 映画を見る`, me, io)).toBe(1);
+    expect(p.list.map((q) => q.what)).toEqual(['ケーキ']);
+    await p.k.stop();
+  });
+  it('reads a promise day, with or without a time', () => {
+    expect(planAt('2026-12-24')?.dayOnly).toBe(true);
+    expect(new Date(planAt('2026-12-24')!.at).getHours()).toBe(12);
+    expect(planAt('2026-12-24T07:05')?.dayOnly).toBe(false);
+    expect(planAt('2026-13-01')).toBeNull();
+    expect(planAt('tomorrow')).toBeNull();
   });
 });

@@ -510,12 +510,49 @@ export class SleepModule implements NimbiModule {
     });
     ctx.commands.register({
       name: 'plans',
+      usage: 'plans [--json]',
       summary: 'show the promises she knows of',
+      description: 'Promises not past (or within two hours), soonest first. --json: one JSON object a line (at in ms, dayOnly, what, with, name), for the GUI.',
       permission: 'observe',
-      run: ({ out }) => {
-        const all = memory()?.plans() ?? [];
+      options: [{ name: 'json', summary: 'one JSON object a line' }],
+      run: ({ opts, out }) => {
+        const m = memory();
+        const all = m?.plans() ?? [];
+        if (opts.json) {
+          const names = m?.names() ?? {};
+          for (const p of all) out(JSON.stringify({ at: p.at, dayOnly: p.dayOnly, what: p.what, with: p.with, name: names[p.with] ?? '' }));
+          return;
+        }
         if (!all.length) return out('no promises');
         for (const p of all) out(`${new Date(p.at).toLocaleString()}${p.dayOnly ? ' (the day)' : ''}: "${p.what}" with ${p.with}`);
+      },
+    });
+    ctx.commands.register({
+      name: 'plan',
+      usage: 'plan add <YYYY-MM-DD>[T<HH:MM>] <what> | plan drop <at> <what>',
+      summary: 'add a promise with the owner, or forget one',
+      description:
+        'add: a promise with the owner at that local time (a day without a time: the day only, kept at noon). drop: forget the promise at <at> (ms, as plans --json shows) with that what; whoever it is with.',
+      permission: 'memory',
+      run: ({ args, out }) => {
+        const m = memory();
+        if (!m) throw new Error('memory is not running');
+        const [sub, when, ...rest] = args;
+        const what = rest.join(' ').trim();
+        if (sub === 'add') {
+          const at = planAt(when ?? '');
+          if (!at) throw new Error(`a day as YYYY-MM-DD or YYYY-MM-DDTHH:MM, got "${when ?? ''}"`);
+          if (!what) throw new Error('what is the promise?');
+          m.addPlan({ what, with: m.settings.ownerId ?? 'owner', at: at.at, dayOnly: at.dayOnly, madeAt: now() });
+          return out(`kept: "${what}" at ${new Date(at.at).toLocaleString()}${at.dayOnly ? ' (the day)' : ''}`);
+        }
+        if (sub === 'drop') {
+          const at = Number(when);
+          const p = m.plans().find((q) => q.at === at && q.what === what);
+          if (!Number.isFinite(at) || !p || !m.dropPlan(p)) throw new Error(`no promise "${what}" at ${when ?? ''}`);
+          return out(`forgot: "${what}"`);
+        }
+        throw new Error('plan add <day>[T<time>] <what> | plan drop <at> <what>');
       },
     });
     log(`sleeping ${cfg.hours} h a day (usually from ${usualWindow()[0]}:00${cfg.window ? '' : ', the owner\'s quietest hours'}; her bedtime now ${fmt(bedtime())}); now ${st.state}`);
@@ -532,4 +569,15 @@ export class SleepModule implements NimbiModule {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
   }
+}
+
+/** A promise's time from YYYY-MM-DD (the day only: noon) or YYYY-MM-DDTHH:MM, local time; null when not one. */
+export function planAt(text: string): { at: number; dayOnly: boolean } | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{1,2}):(\d{2}))?$/.exec(text.trim());
+  if (!m) return null;
+  const [y, mo, d] = [Number(m[1]), Number(m[2]) - 1, Number(m[3])];
+  const dayOnly = m[4] === undefined;
+  const t = new Date(y, mo, d, dayOnly ? 12 : Number(m[4]), dayOnly ? 0 : Number(m[5]));
+  if (t.getFullYear() !== y || t.getMonth() !== mo || t.getDate() !== d || (!dayOnly && (Number(m[4]) > 23 || Number(m[5]) > 59))) return null;
+  return { at: t.getTime(), dayOnly };
 }

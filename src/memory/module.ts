@@ -103,6 +103,8 @@ export interface MemoryService {
   plans(withId?: string): Plan[];
   /** Keeps a promise (by hand, the plan command, or from extraction). */
   addPlan(p: Plan): void;
+  /** Forgets one promise (by hand: the plan command, the GUI); false when there was none. */
+  dropPlan(p: Pick<Plan, 'with' | 'what' | 'at'>): boolean;
 }
 
 declare module '@arklight/nimbi-kernel' {
@@ -353,6 +355,13 @@ export class MemoryModule implements NimbiModule {
       },
       plans: (withId) => allPlans().filter((p) => p.at > now() - 2 * 3_600_000 && (withId === undefined || p.with === withId)),
       addPlan,
+      dropPlan: (p) => {
+        if (self.store) return self.store.dropPlan(p.with, p.what, p.at);
+        const i = planList.findIndex((q) => q.with === p.with && q.what === p.what && q.at === p.at);
+        if (i < 0) return false;
+        planList = planList.filter((_, j) => j !== i);
+        return true;
+      },
     };
     ctx.services.provide('memory', service);
 

@@ -601,6 +601,14 @@ export class MemoryStore {
     this.db.prepare('INSERT INTO plans (with_id, what, at, day_only, made_at) VALUES (?, ?, ?, ?, ?)').run(p.with, p.what, p.at, p.dayOnly ? 1 : 0, p.madeAt);
   }
 
+  /** Drops one promise (with whom, what, when); false when there was none. */
+  dropPlan(withId: string, what: string, at: number): boolean {
+    const row = this.db.prepare('SELECT id FROM plans WHERE with_id = ? AND what = ? AND at = ? ORDER BY id LIMIT 1').get(withId, what, at) as { id: number } | undefined;
+    if (!row) return false;
+    this.db.prepare('DELETE FROM plans WHERE id = ?').run(row.id);
+    return true;
+  }
+
   /** Drops promises whose time was before this. */
   dropPlansBefore(at: number): void {
     this.db.prepare('DELETE FROM plans WHERE at < ?').run(at);
