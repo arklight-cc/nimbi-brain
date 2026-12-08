@@ -386,7 +386,8 @@ export class MemoryModule implements NimbiModule {
         (queue = queue.then(async () => {
           if (!embed || signal.aborted) return;
           const id = await modelId();
-          if (!id) return;
+          // the model may come only after memory was closed (stopping while it still loaded)
+          if (!id || signal.aborted) return;
           // a new embedding model: memory as it was before its vectors are made
           const models = store.embeddingModels();
           if (cfg.keepBackups > 0 && models.length && !models.some((m) => m.id === id)) autoPoint('new-model');
