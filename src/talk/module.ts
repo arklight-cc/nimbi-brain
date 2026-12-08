@@ -1,4 +1,5 @@
 import { parseSection, z, type HearingService, type ModuleContext, type NimbiModule, type SpeechService } from '@arklight/nimbi-kernel';
+import { modelFor } from '../model.ts';
 import { Dialogue, speakers, type ReplyContext } from '../dialogue/dialogue.ts';
 import { sigmoid } from '../liveliness.ts';
 import { bargeInSchema, BargeInJudge, type Action, type UtteranceKind } from './judge.ts';
@@ -126,11 +127,11 @@ export class TalkModule implements NimbiModule {
 
   async start(ctx: ModuleContext): Promise<void> {
     const cfg = parseSection(talkConfigSchema, ctx.config, 'talk');
-    if (!ctx.services.has('llm')) {
-      ctx.log.warn('the conversation is off: no language model (set llm in the config)');
+    const model = modelFor(ctx.services, 'dialogue');
+    if (!model) {
+      ctx.log.warn('the conversation is off: no language model (set llm.dialogue in the config)');
       return;
     }
-    const llm = ctx.services.get('llm');
     const { persona, lang, settings } = ctx.services.get('persona');
     if (!lang.heard) throw new Error(`the language pack "${lang.code}" has no [heard] (stop words, backchannels), which the voice conversation needs`);
     const words = new Words(lang.heard);
@@ -144,7 +145,7 @@ export class TalkModule implements NimbiModule {
     const memory = ctx.services.has('memory') ? ctx.services.get('memory') : undefined;
 
     const makeDialogue = () =>
-      new Dialogue(llm.forRole('dialogue'), {
+      new Dialogue(model, {
         persona,
         lang,
         settings: { ...settings, ...cfg },

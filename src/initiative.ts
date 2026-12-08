@@ -17,6 +17,7 @@ import type { Lang } from './lang.ts';
 import type { Persona } from './persona.ts';
 import { sigmoid } from './liveliness.ts';
 import { fill } from './text.ts';
+import { modelFor } from './model.ts';
 
 export const initiativeConfigSchema = z
   .object({
@@ -133,7 +134,7 @@ export class InitiativeModule implements NimbiModule {
 
   async start(ctx: ModuleContext): Promise<void> {
     const cfg = parseSection(initiativeConfigSchema, ctx.config, 'initiative');
-    const off = ['talk', 'speech', 'llm'].filter((s) => !ctx.services.has(s as 'talk'));
+    const off = [...['talk', 'speech'].filter((s) => !ctx.services.has(s as 'talk')), ...(modelFor(ctx.services, 'dialogue') ? [] : ['language model'])];
     if (off.length) {
       ctx.log.info(`speaking first is off: no ${off.join(', ')}`);
       return;
@@ -146,7 +147,7 @@ export class InitiativeModule implements NimbiModule {
     const talk = ctx.services.get('talk');
     const hearing = ctx.services.has('hearing') ? ctx.services.get('hearing') : null;
     const speech = ctx.services.get('speech');
-    const llm = ctx.services.get('llm').forRole('dialogue');
+    const llm = modelFor(ctx.services, 'dialogue')!;
     const voice = () => (ctx.services.has('voice') ? ctx.services.get('voice') : null);
     const rnd = this.random;
     const log = (m: string) => ctx.log.info(m);

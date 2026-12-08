@@ -23,6 +23,7 @@ import { isFarewell, speakScore } from './initiative.ts';
 import { sigmoid } from './liveliness.ts';
 import type { Persona } from './persona.ts';
 import { fill } from './text.ts';
+import { modelFor } from './model.ts';
 
 const perStage = z.tuple([z.number().nonnegative(), z.number().nonnegative(), z.number().nonnegative(), z.number().nonnegative()]);
 
@@ -178,7 +179,8 @@ export class TextTalkModule implements NimbiModule {
 
   async start(ctx: ModuleContext): Promise<void> {
     const cfg = parseSection(textTalkConfigSchema, ctx.config, 'text');
-    if (!ctx.services.has('talk') || !ctx.services.has('llm')) {
+    const llm = modelFor(ctx.services, 'dialogue');
+    if (!ctx.services.has('talk') || !llm) {
       ctx.log.info('the text conversation is off: no conversation (talk) or language model');
       return;
     }
@@ -191,7 +193,6 @@ export class TextTalkModule implements NimbiModule {
     // without a text driver (no Discord): only the dm command, and what she writes is logged
     const text: TextService = ctx.services.has('text') ? ctx.services.get('text') : nowhere;
     if (!ctx.services.has('text')) ctx.log.info('text: no text driver, so only the dm command (her answers are logged)');
-    const llm = ctx.services.get('llm').forRole('dialogue');
     const voice = () => (ctx.services.has('voice') ? ctx.services.get('voice') : null);
     const presence = () => (ctx.services.has('presence') ? ctx.services.get('presence') : null);
     const memory = () => (ctx.services.has('memory') ? ctx.services.get('memory') : null);

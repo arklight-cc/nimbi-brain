@@ -47,7 +47,22 @@ describe('the brain without other parts', () => {
     expect(k.status().filter((s) => s.state !== 'running')).toEqual([]);
     expect(k.services.has('talk')).toBe(false);
     expect(k.services.has('textAsk')).toBe(false);
-    expect(k.logs.recent().map((r) => r.msg)).toContain('the conversation is off: no language model (set llm in the config)');
+    expect(k.logs.recent().map((r) => r.msg)).toContain('the conversation is off: no language model (set llm.dialogue in the config)');
+    await k.stop();
+  });
+
+  it('with a language model that has no model set: the same, and memory still keeps plans', async () => {
+    const unset: NimbiModule = {
+      id: 'llm',
+      provides: ['llm'],
+      start: async (ctx) => ctx.services.provide('llm', { forRole: (r: string) => { throw new Error(`llm.${r} is not set`); } } as never),
+      stop: async () => {},
+    };
+    const k = brain(unset);
+    await k.start();
+    expect(k.status().filter((s) => s.state !== 'running')).toEqual([]);
+    expect(k.services.has('talk')).toBe(false);
+    expect(k.services.has('memory')).toBe(true);
     await k.stop();
   });
 });

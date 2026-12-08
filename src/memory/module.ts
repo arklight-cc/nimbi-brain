@@ -21,6 +21,7 @@ import { midTermEvents, midTermOverflow, topicNotebook } from './recall.ts';
 import { MemoryStore, type EventRow } from './store.ts';
 import { fill } from '../text.ts';
 import { embeddingModelId, syncVectors } from './vectors.ts';
+import { modelFor } from '../model.ts';
 
 export const memoryConfigSchema = z
   .object({
@@ -365,7 +366,7 @@ export class MemoryModule implements NimbiModule {
     ctx.services.provide('memory', service);
 
     // ---- in the background: extraction, then vectors and organizing ----
-    const llm = ctx.services.has('llm') ? ctx.services.get('llm').forRole('extract') : null;
+    const llm = modelFor(ctx.services, 'extract');
     const log = this.log;
     const store = this.store;
     let runAll = () => {};
