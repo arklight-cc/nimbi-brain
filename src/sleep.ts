@@ -295,7 +295,7 @@ export class SleepModule implements NimbiModule {
       const lines = [...recent, ...(lag ? [lag] : [])].map((e) => `- ${e.topic}: ${e.summary}${e.feeling ? `（${e.feeling}）` : ''}`).join('\n');
       try {
         let out = '';
-        for await (const c of ctx.services.get('llm').forRole('dialogue').stream({
+        for await (const c of ctx.services.get('llm').forRole('dream').stream({
           system: [{ text: `${prompt}\n\n${personaTraits(persona, settings)}`, stable: true }],
           messages: [{ role: 'user', text: lines || '-' }],
           maxOutputTokens: 200,

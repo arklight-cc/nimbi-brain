@@ -147,7 +147,8 @@ export class InitiativeModule implements NimbiModule {
     const talk = ctx.services.get('talk');
     const hearing = ctx.services.has('hearing') ? ctx.services.get('hearing') : null;
     const speech = ctx.services.get('speech');
-    const llm = modelFor(ctx.services, 'dialogue')!;
+    // judges whether speaking now would be natural ([llm] jobs: judge)
+    const llm = modelFor(ctx.services, 'judge')!;
     const voice = () => (ctx.services.has('voice') ? ctx.services.get('voice') : null);
     const rnd = this.random;
     const log = (m: string) => ctx.log.info(m);

@@ -127,7 +127,8 @@ export class TalkModule implements NimbiModule {
 
   async start(ctx: ModuleContext): Promise<void> {
     const cfg = parseSection(talkConfigSchema, ctx.config, 'talk');
-    const model = modelFor(ctx.services, 'dialogue');
+    // replies in a call; text and speaking first may have their own ([llm] jobs: talk, text, initiative)
+    const model = modelFor(ctx.services, 'talk');
     if (!model) {
       ctx.log.warn('the conversation is off: no language model (set llm.dialogue in the config)');
       return;
@@ -149,6 +150,7 @@ export class TalkModule implements NimbiModule {
         persona,
         lang,
         settings: { ...settings, ...cfg },
+        models: { text: modelFor(ctx.services, 'text'), initiative: modelFor(ctx.services, 'initiative') },
       });
     const dialogue = makeDialogue();
     const sources: ContextSource[] = [];

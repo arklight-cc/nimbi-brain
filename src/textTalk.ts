@@ -111,7 +111,7 @@ export async function replyText(dialogue: Dialogue, user: string, o: { context?:
   let header: Header | undefined;
   let raw = '';
   const parts: string[] = [];
-  for await (const ev of dialogue.reply(user, o)) {
+  for await (const ev of dialogue.reply(user, { ...o, via: 'text' })) {
     if (ev.type === 'header') header = ev.header;
     // a cap, when set (none by default since 2026-11-28): the rest is not sent
     else if (ev.type === 'sentence' && (!o.maxSentences || parts.length < o.maxSentences)) parts.push(ev.text);
@@ -179,7 +179,8 @@ export class TextTalkModule implements NimbiModule {
 
   async start(ctx: ModuleContext): Promise<void> {
     const cfg = parseSection(textTalkConfigSchema, ctx.config, 'text');
-    const llm = modelFor(ctx.services, 'dialogue');
+    // judges whether one more message would be natural ([llm] jobs: judge)
+    const llm = modelFor(ctx.services, 'judge');
     if (!ctx.services.has('talk') || !llm) {
       ctx.log.info('the text conversation is off: no conversation (talk) or language model');
       return;

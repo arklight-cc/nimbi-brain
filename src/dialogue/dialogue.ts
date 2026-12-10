@@ -37,7 +37,14 @@ export type DialogueSettings = PromptSettings & {
   proactive: boolean;
 };
 
-export type DialogueOptions = { persona: Persona; lang: Lang; settings: DialogueSettings; now?: () => Date };
+export type DialogueOptions = {
+  persona: Persona;
+  lang: Lang;
+  settings: DialogueSettings;
+  now?: () => Date;
+  /** Other models for replies in text and for speaking first ([llm] jobs text, initiative); otherwise the main one. */
+  models?: { text?: LlmProvider | null; initiative?: LlmProvider | null };
+};
 
 /** One exchange. A reply cut off mid-way is kept up to where it was said. Either side may be empty (her own lines). */
 export type Exchange = { user: string; assistant: string; cut: boolean; header?: Header };
@@ -153,8 +160,13 @@ export class Dialogue {
    * Makes a reply, in sentences. Stopping the signal ends it quietly.
    * proactive: her turn to speak first (userText may be empty). true / 'silence': the other person is quiet.
    * 'greet': they just joined the call. 'arrive': she was called and just joined. 'dm': they are away; whether to send a DM.
+   * via: aloud (the default) or in text; with proactive it picks the model for speaking first, else text's or the main one.
    */
-  async *reply(userText: string, opts: { signal?: AbortSignal; context?: ReplyContext; proactive?: Proactive } = {}): AsyncGenerator<ReplyEvent> {
+  async *reply(
+    userText: string,
+    opts: { signal?: AbortSignal; context?: ReplyContext; proactive?: Proactive; via?: 'voice' | 'text' } = {},
+  ): AsyncGenerator<ReplyEvent> {
+    const llm = (opts.proactive ? this.o.models?.initiative : opts.via === 'text' ? this.o.models?.text : null) ?? this.llm;
     const t0 = performance.now();
     const ms = () => performance.now() - t0;
     const { persona, lang } = this.o;
@@ -208,7 +220,7 @@ export class Dialogue {
       if (act && head && head.act !== act) yield { type: 'header' as const, header: { ...head, act }, ms: ms() };
     };
 
-    for await (const chunk of this.llm.stream({
+    for await (const chunk of llm.stream({
       system: [
         { text: this.system, stable: true },
         ...(opts.context?.relation ? [{ text: opts.context.relation, stable: true }] : []),

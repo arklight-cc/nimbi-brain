@@ -366,7 +366,9 @@ export class MemoryModule implements NimbiModule {
     ctx.services.provide('memory', service);
 
     // ---- in the background: extraction, then vectors and organizing ----
-    const llm = modelFor(ctx.services, 'extract');
+    // extracting and organizing memories, closeness; the diary may have its own ([llm] jobs: memory, diary)
+    const llm = modelFor(ctx.services, 'memory');
+    const diaryModel = modelFor(ctx.services, 'diary') ?? llm;
     const log = this.log;
     const store = this.store;
     let runAll = () => {};
@@ -451,7 +453,7 @@ export class MemoryModule implements NimbiModule {
           try {
             // not the conversations going on, in any place (2026-11-25: a channel's talk wrote the day again every minute)
             const going = [...log.openSessions(), service.currentSession()].filter((id): id is string => !!id);
-            const r = await buildDiary(w, llm, log, store, { exclude: going, signal, now: now(), names: service.names() });
+            const r = await buildDiary(w, diaryModel ?? llm, log, store, { exclude: going, signal, now: now(), names: service.names() });
             for (const b of r.built) out.info(`wrote the diary (${b.day}, from ${b.chars} characters): ${b.text}`);
           } catch (e) {
             if (!signal.aborted) out.warn(`cannot write the diary (trying again later): ${e instanceof Error ? e.message : String(e)}`);

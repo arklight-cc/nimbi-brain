@@ -137,7 +137,7 @@ export class AloneModule implements NimbiModule {
           .filter(Boolean)
           .join('\n\n');
         let out = '';
-        for await (const c of ctx.services.get('llm').forRole('dialogue').stream({
+        for await (const c of ctx.services.get('llm').forRole('alone').stream({
           system: [{ text: `${fill(prompt, abilities())}\n\n${personaTraits(persona, settings)}`, stable: true }],
           messages: [{ role: 'user', text: material }],
           maxOutputTokens: 200,
