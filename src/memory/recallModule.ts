@@ -95,7 +95,8 @@ export class RecallModule implements NimbiModule {
         ),
         DEFAULT_RECALL.absMin,
       );
-      let block = memoryBlock(w, r, { diary: store.diary().length > 0, newer, owner: settings.userName, otherNames: Object.values(settings.speakerNames) });
+      const ago = r.verdict === 'confident' ? describeAgo(now() - r.top[0]!.item.latestAt, lang) : '';
+      let block = memoryBlock(w, r, { diary: store.diary().length > 0, newer, owner: settings.userName, otherNames: Object.values(settings.speakerNames), ago });
       let found = { none: 'none', ambiguous: `unclear (${r.top.map((t) => t.item.memory.kind).join(', ')})`, confident: `"${r.top[0]?.item.memory.kind}"` }[r.verdict];
       if (newer.length) found += ` and ${newer.length} newer from this call`;
       // something in it someone asked to keep secret from this listener: she knows, says so to herself, and stops if it slips

@@ -213,6 +213,17 @@ export class ConversationLog {
     return ended;
   }
 
+  /**
+   * The main place's last conversation, when it is over but ended less than withinMs ago (after a restart, the talk
+   * just before it; 2026-12-18, the owner: she lost what they had just talked about); null otherwise.
+   */
+  lastEndedMain(withinMs: number): string | null {
+    const r = this.db
+      .prepare('SELECT id, last_at FROM sessions WHERE channel_id = ? AND ended_at IS NOT NULL ORDER BY last_at DESC LIMIT 1')
+      .get(this.o.channelId) as { id: string; last_at: number } | undefined;
+    return r && this.now() - r.last_at < withinMs ? r.id : null;
+  }
+
   sessions(limit = 20): SessionRow[] {
     return this.db
       .prepare(

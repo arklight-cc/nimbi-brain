@@ -460,6 +460,11 @@ export const personaSchema = z
             foundNewer: z.string(),
             onlyRecord: z.string(),
             dates: z.string(),
+            /**
+             * How long ago the recalled memory's newest part was: {ago} (2026-12-18, the owner: a talk a week old was
+             * called "just now"). Optional.
+             */
+            foundAgo: z.string().optional(),
             heard: z.string(),
             /** {owner} {name}. */
             others: z.string(),

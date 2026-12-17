@@ -69,8 +69,9 @@ export function newerInCall(r: SearchVerdict<MemoryItem>, mid: EventRow[], qv: F
  * The long-term memory block: one memory's text, or headings when unclear, or that nothing was found.
  * newer: its sequel in this call (newerInCall), given as the newer one. diary: a diary goes with it too (so the
  * rules for none and unclear do not stop answering from it). owner, otherNames: the owner's name and other people's.
+ * ago: how long ago the memory's newest part was (describeAgo).
  */
-export function memoryBlock(w: MemoryWords, r: SearchVerdict<MemoryItem>, extra: { diary?: boolean; newer?: EventRow[]; owner?: string; otherNames?: string[] } = {}): string {
+export function memoryBlock(w: MemoryWords, r: SearchVerdict<MemoryItem>, extra: { diary?: boolean; newer?: EventRow[]; owner?: string; otherNames?: string[]; ago?: string } = {}): string {
   const c = w.m.recall;
   if (r.verdict === 'confident') {
     const newer = extra.newer ?? [];
@@ -80,6 +81,7 @@ export function memoryBlock(w: MemoryWords, r: SearchVerdict<MemoryItem>, extra:
     const memo = newer.length ? fill(c.foundNewer, { newer: newer.map((e) => `  ${eventLine(w, e)}`).join('\n'), older: r.top[0]!.item.memory.text }) : `${c.found}\n${r.top[0]!.item.memory.text}`;
     return [
       memo,
+      ...(extra.ago && c.foundAgo && !newer.length ? [fill(c.foundAgo, { ago: extra.ago })] : []),
       c.onlyRecord,
       c.dates,
       c.heard,

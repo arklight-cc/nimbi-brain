@@ -48,6 +48,12 @@ export const textTalkConfigSchema = z
     /** After a restart, how many of a conversation's last lines come back from the log (it was still going on). */
     recallLines: z.number().int().nonnegative().default(10),
     /**
+     * After a restart, the main conversation's lines also come back when it already ended, if less than this many
+     * hours ago (0: only one still going on). 2026-12-18 (the owner): after a restart she had lost what they had just
+     * talked about, and "this" in the next call found an older memory instead.
+     */
+    recallEndedHours: z.number().nonnegative().default(6),
+    /**
      * At most this many sentences in one reply of hers, or in one more message right after it (0: no limit)
      * (2026-11-27). 2026-11-28 (the owner): no limit. Leaving the rest unsent leaves what she meant unsaid; shortness
      * comes from oneNote and firstNote only.
@@ -221,7 +227,7 @@ export class TextTalkModule implements NimbiModule {
       const m = memory();
       const log2 = m?.log;
       if (!m || !log2 || c.state.ac || c.state.pending) return;
-      const sid = c.key ? log2.sessionIn(c.key) : log2.sessionId;
+      const sid = c.key ? log2.sessionIn(c.key) : (log2.sessionId ?? (cfg.recallEndedHours > 0 ? log2.lastEndedMain(cfg.recallEndedHours * 3_600_000) : null));
       if (!sid) return;
       const lines = c.dialogue.lines;
       const ids = lines.map((l) => l.id).filter((n): n is number => typeof n === 'number');
