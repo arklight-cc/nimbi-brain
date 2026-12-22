@@ -26,7 +26,7 @@ describe('how much she wants to join', () => {
 
 describe('joining a call on her own', () => {
   beforeEach(() => {
-    vi.useFakeTimers();
+    vi.useFakeTimers({ now: new Date(2026, 11, 1, 14) }); // daytime: she asks less at night
   });
   afterEach(() => {
     vi.useRealTimers();
