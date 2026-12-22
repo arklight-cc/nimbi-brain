@@ -8,6 +8,8 @@ speakable = [
   ['[wｗ]{2,}|(?<=[ぁ-んァ-ヶー一-龠、。！？!?])[wｗ](?=$|[\s、。！？!?])', ''],
   ['!', '！'],
   ['\?', '？'],
+  # an empty "emoji:" label the model left at the end (the emoji itself is already dropped)
+  ['\s*絵文字\s*[:：]\s*$', ''],
 ]
 
 # read once at start and thrown away, so the first reply is not slow

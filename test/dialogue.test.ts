@@ -91,6 +91,8 @@ describe('sentence splitting', () => {
   it('drops what cannot be read aloud', () => {
     expect(speakable('**やったー**！😆 (小声で) 勝ったwww', lang)).toBe('やったー！ 勝った');
     expect(speakable('なにそれw', lang)).toBe('なにそれ');
+    expect(speakable('悲劇。\n絵文字: 😢', lang)).toBe('悲劇。');
+    expect(speakable('その絵文字かわいい', lang)).toBe('その絵文字かわいい');
     expect(speakable('why?', lang)).toBe('why？');
   });
 
