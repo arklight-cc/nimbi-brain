@@ -32,7 +32,9 @@ function setup(replies: Record<string, string>, o: { score?: string; random?: nu
     listModels: async () => [],
   };
   const settings = { name: '', userName: '', extraPrompt: '', through: true, proactive: true, maxOutputTokens: 200, minSentenceChars: 0, splitFirstClause: false, minClauseChars: 3, maxSentences: 0, historyChars: 2500, historyDropChars: 0 };
-  const make = () => new Dialogue(llm, { persona, lang, settings, now: () => new Date(2026, 10, 24, 22, 0) });
+  const make = () => new Dialogue(llm, { persona, lang, settings, models: { person: (w) => (who.push(w), null) }, now: () => new Date(2026, 10, 24, 22, 0) });
+  /** Whose model each reply asked for. */
+  const who: string[] = [];
   const dialogue = make();
   /** The other conversations made (a DM with someone else, a channel), in order. */
   const others: Dialogue[] = [];
@@ -77,7 +79,7 @@ function setup(replies: Record<string, string>, o: { score?: string; random?: nu
     ...(o.sleep ? [provider('sleep', { get asleep() { return o.sleep!.asleep; }, state: 'asleep', energy: () => 0, called: () => false })] : []),
   );
   const msg = (text: string, place: TextPlace = DM, mentioned = false, id = 'm1', from = OWNER) => k.bus.emit('text.message', { id, place, text, mentioned, from });
-  return { k, s, seen, msg, dialogue, others };
+  return { k, s, seen, msg, dialogue, others, who };
 }
 
 describe('talking in text', () => {
@@ -86,6 +88,22 @@ describe('talking in text', () => {
   });
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it('asks for the model of whom she answers; several people in a channel at once are others', async () => {
+    const t = setup({});
+    await t.k.start();
+    const mio = { id: 'u2', name: 'みお', owner: false };
+    t.msg('やあ', DM, false, 'm1', mio);
+    t.msg('ねえ', CH, true, 'm2', mio);
+    t.msg('わたしも', CH, true, 'm3', { id: 'u3', name: 'そら', owner: false });
+    t.msg('ゲームしてた');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(t.who).toContain('u2');
+    expect(t.who).toContain('others');
+    expect(t.who).toContain('owner');
+    expect(t.who).not.toContain('u3');
+    await t.k.stop();
   });
 
   it('reads, shows typing for as long as typing takes, then sends; and records it', async () => {

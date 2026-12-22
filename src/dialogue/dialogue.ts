@@ -43,7 +43,7 @@ export type DialogueOptions = {
   settings: DialogueSettings;
   now?: () => Date;
   /** Other models for replies in text and for speaking first ([llm] jobs text, initiative); otherwise the main one. */
-  models?: { text?: LlmProvider | null; initiative?: LlmProvider | null };
+  models?: { text?: LlmProvider | null; initiative?: LlmProvider | null; person?: (who: string) => LlmProvider | null };
 };
 
 /** One exchange. A reply cut off mid-way is kept up to where it was said. Either side may be empty (her own lines). */
@@ -160,13 +160,15 @@ export class Dialogue {
    * Makes a reply, in sentences. Stopping the signal ends it quietly.
    * proactive: her turn to speak first (userText may be empty). true / 'silence': the other person is quiet.
    * 'greet': they just joined the call. 'arrive': she was called and just joined. 'dm': they are away; whether to send a DM.
+   * who: whom she answers ('owner', a person's id, 'others' for several at once); their own model, when set, wins.
    * via: aloud (the default) or in text; with proactive it picks the model for speaking first, else text's or the main one.
    */
   async *reply(
     userText: string,
-    opts: { signal?: AbortSignal; context?: ReplyContext; proactive?: Proactive; via?: 'voice' | 'text' } = {},
+    opts: { signal?: AbortSignal; context?: ReplyContext; proactive?: Proactive; via?: 'voice' | 'text'; who?: string } = {},
   ): AsyncGenerator<ReplyEvent> {
-    const llm = (opts.proactive ? this.o.models?.initiative : opts.via === 'text' ? this.o.models?.text : null) ?? this.llm;
+    const own = opts.who ? this.o.models?.person?.(opts.who) : null;
+    const llm = own ?? (opts.proactive ? this.o.models?.initiative : opts.via === 'text' ? this.o.models?.text : null) ?? this.llm;
     const t0 = performance.now();
     const ms = () => performance.now() - t0;
     const { persona, lang } = this.o;

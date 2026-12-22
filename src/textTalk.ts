@@ -113,7 +113,7 @@ export function pause(ms: number, signal?: AbortSignal): Promise<boolean> {
 }
 
 /** A reply in text: all sentences joined. Empty when she chose to stay silent. */
-export async function replyText(dialogue: Dialogue, user: string, o: { context?: ReplyContext; signal?: AbortSignal; proactive?: Proactive; maxSentences?: number } = {}): Promise<{ header?: Header; text: string; raw: string }> {
+export async function replyText(dialogue: Dialogue, user: string, o: { context?: ReplyContext; signal?: AbortSignal; proactive?: Proactive; maxSentences?: number; who?: string } = {}): Promise<{ header?: Header; text: string; raw: string }> {
   let header: Header | undefined;
   let raw = '';
   const parts: string[] = [];
@@ -129,6 +129,9 @@ export async function replyText(dialogue: Dialogue, user: string, o: { context?:
 /** The middle of the last five (ms), or null. */
 export const typicalDelay = (delays: number[]) => (delays.length ? [...delays].sort((a, b) => a - b)[Math.floor(delays.length / 2)]! : null);
 
+/** Whose model a reply to them uses ([llm] people). */
+const idOf = (p: TextAuthor) => (p.owner ? 'owner' : p.id || 'others');
+
 const withNote = (c: ReplyContext | undefined, note: string): ReplyContext | undefined => (note ? { ...c, note: `${c?.note ?? ''}${note}` } : c);
 
 /**
@@ -138,7 +141,7 @@ const withNote = (c: ReplyContext | undefined, note: string): ReplyContext | und
 type Place = { place: TextPlace; messageId: string; local?: boolean };
 
 /** One conversation: its place in the log (absent: the main one) and its own record and reply state. */
-type Conv = { key?: string; dialogue: Dialogue; state: { ac: AbortController | null; pending: string } };
+type Conv = { key?: string; dialogue: Dialogue; state: { ac: AbortController | null; pending: string; who?: string } };
 
 /** The owner, when the driver does not say who wrote (the dm command, older drivers). */
 const OWNER: TextAuthor = { id: '', name: '', owner: true };
@@ -322,7 +325,7 @@ export class TextTalkModule implements NimbiModule {
           if (p > 0) log(`  not writing more (${pct})`);
           return last;
         }
-        const r = await replyText(c.dialogue, '', { proactive: 'more', context: { note: `${placeNote(at.place)}${t.oneNote}` }, signal: ac.signal, maxSentences: cfg.maxSentences });
+        const r = await replyText(c.dialogue, '', { who: idOf(who), proactive: 'more', context: { note: `${placeNote(at.place)}${t.oneNote}` }, signal: ac.signal, maxSentences: cfg.maxSentences });
         if (ac.signal.aborted) return last;
         if (!r.text.trim()) {
           log(`  was going to write more (${pct}), but had nothing to add`);
@@ -407,7 +410,7 @@ export class TextTalkModule implements NimbiModule {
         const note = `${placeNote(at.place)}${t.firstNote}${fill(t.followNote, { sec: Math.round(follow.sec) })}`;
         const context = withNote(await talk.proactiveContext('silence'), note);
         if (ac.signal.aborted) return;
-        const r = await replyText(c.dialogue, '', { proactive: 'silence', context, signal: ac.signal, maxSentences: cfg.firstSentences });
+        const r = await replyText(c.dialogue, '', { who: 'owner', proactive: 'silence', context, signal: ac.signal, maxSentences: cfg.firstSentences });
         if (ac.signal.aborted) return;
         // even when she decides not to, nothing more until they write (at most two in a row)
         follow.spokeUp = true;
@@ -482,6 +485,8 @@ export class TextTalkModule implements NimbiModule {
       state.ac = ac;
       const line = from.owner ? said : mark(from.name, said);
       const user = state.pending ? `${state.pending}\n${line}` : line;
+      // lines of several people answered as one count as others'
+      state.who = state.pending && state.who !== idOf(from) ? 'others' : idOf(from);
       state.pending = user;
       // maybe an invitation: if she joins, she writes join (the owner in no call: her usual place, "the usual place?", or
       // she tells them to join one first). It lasts a few minutes, for "yes" after her question. Someone else's too
@@ -514,7 +519,7 @@ export class TextTalkModule implements NimbiModule {
         const read = at.local ? Promise.resolve(true) : pause(readMs(rnd), ac.signal);
         const context = withNote(await talk.textContext(user), note);
         if (ac.signal.aborted) return;
-        const [readDone, r] = await Promise.all([read, replyText(c.dialogue, user, { context, signal: ac.signal, maxSentences: cfg.maxSentences })]);
+        const [readDone, r] = await Promise.all([read, replyText(c.dialogue, user, { who: state.who, context, signal: ac.signal, maxSentences: cfg.maxSentences })]);
         if (!readDone || ac.signal.aborted) return;
         if (r.header?.emoji) {
           log(`  reacting in ${where}: ${r.header.emoji}`);
@@ -619,7 +624,7 @@ export class TextTalkModule implements NimbiModule {
       try {
         const note = `${placeNote(via)}${t.firstNote || t.oneNote}${why}`;
         const context = withNote(await talk.textContext(person.owner ? '' : mark(person.name, '')), note);
-        const r = await replyText(c.dialogue, '', { proactive, context, signal: ac.signal, maxSentences: cfg.firstSentences });
+        const r = await replyText(c.dialogue, '', { who: idOf(person), proactive, context, signal: ac.signal, maxSentences: cfg.firstSentences });
         if (ac.signal.aborted || !r.text) return false;
         c.dialogue.record({ user: '', assistant: r.text, cut: false, header: r.header }, { assistant: keep(c, r.text, r.header) });
         ctx.bus.emit('brain.said', { said: r.text, proactive: true, move: r.header?.move, mood: r.header?.mood, wait: r.header?.wait, act: r.header?.act, via: 'text' });

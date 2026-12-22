@@ -8,6 +8,8 @@ export type ProactiveKind = 'silence' | 'greet' | 'arrive';
 type Sentence = { text: string };
 type Turn = {
   user: string;
+  /** Whom it answers: 'owner', a person's id, or 'others' when several people's lines are answered as one. */
+  who?: string;
   proactive?: ProactiveKind;
   ac: AbortController;
   take: SpeechTake;
@@ -101,13 +103,15 @@ export class Talker {
   /**
    * The owner finished saying something: reply. If the last reply has not made a sound yet, both are
    * answered as one. If she is talking, she finishes the current sentence and drops the rest.
+   * who: whose line it is (the owner's when not given).
    */
-  hear(text: string, timing?: HeardTiming): void {
+  hear(text: string, timing?: HeardTiming, who = 'owner'): void {
     const user = this.userText(text);
+    const to = this.answering(who);
     const early = this.early;
     this.early = null;
     this.yieldCurrent();
-    if (early && early.user === user && !early.ac.signal.aborted) {
+    if (early && early.user === user && early.who === to && !early.ac.signal.aborted) {
       // the early reply fits: play what it kept back
       this.earlyStats.used++;
       early.heardAt = this.now();
@@ -122,6 +126,7 @@ export class Talker {
       this.abort(early);
     }
     const turn = this.newTurn(user, false);
+    turn.who = to;
     turn.timing = timing;
     this.cur = turn;
     void this.run(turn);
@@ -144,6 +149,7 @@ export class Talker {
   prepare(text: string): void {
     this.cancelPrepared();
     const turn = this.newTurn(this.userText(text), true);
+    turn.who = this.answering('owner');
     this.early = turn;
     void this.run(turn);
   }
@@ -197,6 +203,12 @@ export class Talker {
   private userText(text: string): string {
     const prev = this.cur;
     return prev && !prev.take.lines.some((l) => l.played) ? `${prev.user} ${text}` : text;
+  }
+
+  /** Whom the reply answers, when the last one may be answered together with this (see userText). */
+  private answering(who: string): string {
+    const prev = this.cur;
+    return prev?.who && prev.who !== who && !prev.take.lines.some((l) => l.played) ? 'others' : who;
   }
 
   /** Gives way: when she is talking, she finishes the current sentence and drops the rest. */
@@ -274,7 +286,7 @@ export class Talker {
         this.d.log(`could not recall (replying without memory): ${e instanceof Error ? e.message : String(e)}`);
       }
       if (t.ac.signal.aborted) return;
-      for await (const ev of this.d.dialogue.reply(t.user, { signal: t.ac.signal, context, proactive: t.proactive })) {
+      for await (const ev of this.d.dialogue.reply(t.user, { signal: t.ac.signal, context, proactive: t.proactive, who: t.who })) {
         if (t.ac.signal.aborted) return;
         if (ev.type === 'header') {
           t.header = ev.header;

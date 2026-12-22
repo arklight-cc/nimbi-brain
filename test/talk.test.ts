@@ -141,12 +141,14 @@ async function setup(replies: Record<string, string> = {}, talk: Record<string, 
   const sp = fakeSpeech();
   const he = fakeHearing();
   const seen: LlmRequest[] = [];
+  /** Whose model each reply asked for. */
+  const who: string[] = [];
   const llm = fakeLlm(replies, seen);
   const k = new Kernel({
     config: { persona: { dir: join(fixtures, 'persona-ja'), langDir: join(fixtures, 'lang-ja') }, talk: { warmup: false, pauseMs: { sentence: [0, 0], ellipsis: [0, 0] }, ...talk } },
     dataRoot: mkdtempSync(join(tmpdir(), 'talk-')),
   });
-  k.add(new PersonaModule(), new MoodModule(), new TalkModule({ now, random: () => 0.1 }), provider('speech', sp.speech), provider('hearing', he.hearing), provider('llm', { forRole: () => llm }));
+  k.add(new PersonaModule(), new MoodModule(), new TalkModule({ now, random: () => 0.1 }), provider('speech', sp.speech), provider('hearing', he.hearing), provider('llm', { forRole: () => llm, forPerson: (w: string) => (who.push(w), null) }));
   if (o.memory) k.add(new MemoryModule());
   if (o.tts) k.add(provider('tts', o.tts));
   if (o.sleep) k.add(provider('sleep', o.sleep));
@@ -178,7 +180,7 @@ async function setup(replies: Record<string, string> = {}, talk: Record<string, 
   const advance = (ms: number) => {
     t += ms;
   };
-  return { k, sp, he, seen, utter, heard, advance, now: () => t, logs: () => k.logs.recent().map((r) => r.msg) };
+  return { k, sp, he, seen, who, utter, heard, advance, now: () => t, logs: () => k.logs.recent().map((r) => r.msg) };
 }
 
 describe('the voice conversation', () => {
@@ -202,6 +204,16 @@ describe('the voice conversation', () => {
     await s.utter('ゲーム楽しい');
     expect(s.seen[2]!.messages.map((m) => m.text).join('\n')).toContain('［たなか］ぼくもやってた');
     expect(s.logs().some((l) => l.startsWith('たなか (turn') && l.endsWith('(into the conversation)'))).toBe(true);
+    expect(s.who).toEqual(['u2', 'owner', 'owner']);
+    await s.k.stop();
+  });
+
+  it('two people answered as one reply count as others for the model', async () => {
+    const s = await setup({}, {});
+    s.k.bus.emit('hear.other', { userId: 'u2', name: 'たなか', text: 'たなかです、よろしく', durationMs: 900, voicedMs: 700, avgDb: -20, peakDb: -15, tags: null });
+    await s.utter('ゲームしてた'); // before the reply to them made a sound
+    expect(s.who[0]).toBe('u2');
+    expect(s.who.at(-1)).toBe('others');
     await s.k.stop();
   });
 

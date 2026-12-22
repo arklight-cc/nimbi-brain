@@ -93,12 +93,17 @@ const mb = (bytes: number) => `${(bytes / 1_048_576).toFixed(1)} MB`;
 export function registerMemoryCommands(ctx: ModuleContext, d: MemoryCommandDeps): void {
   ctx.commands.register({
     name: 'log',
-    usage: 'log [list | <n> | <conversation id>]',
-    summary: 'show the conversation log (the latest conversation; list: all, newest first)',
+    usage: 'log [list | people | <n> | <conversation id>]',
+    summary: 'show the conversation log (the latest conversation; list: all, newest first; people: who she has met, id and name)',
     permission: 'memory',
     run: ({ args, out }) => {
       if (!d.log) throw new Error('there is no conversation log');
       const arg = args[0] ?? '1';
+      if (arg === 'people') {
+        // the same table keeps channels' names under "ch:..."
+        for (const [id, name] of Object.entries(d.log.people())) if (!id.includes(':')) out(`${id}\t${name}`);
+        return;
+      }
       const sessions = d.log.sessions(arg === 'list' ? 50 : 200);
       if (!sessions.length) return void out('nothing in the log yet');
       if (arg === 'list') {

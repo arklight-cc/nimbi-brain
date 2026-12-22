@@ -1,5 +1,5 @@
 import { parseSection, z, type HearingService, type ModuleContext, type NimbiModule, type SpeechService } from '@arklight/nimbi-kernel';
-import { modelFor } from '../model.ts';
+import { modelFor, personModel } from '../model.ts';
 import { Dialogue, speakers, type ReplyContext } from '../dialogue/dialogue.ts';
 import { sigmoid } from '../liveliness.ts';
 import { bargeInSchema, BargeInJudge, type Action, type UtteranceKind } from './judge.ts';
@@ -150,7 +150,7 @@ export class TalkModule implements NimbiModule {
         persona,
         lang,
         settings: { ...settings, ...cfg },
-        models: { text: modelFor(ctx.services, 'text'), initiative: modelFor(ctx.services, 'initiative') },
+        models: { text: modelFor(ctx.services, 'text'), initiative: modelFor(ctx.services, 'initiative'), person: (who) => personModel(ctx.services, who) },
       });
     const dialogue = makeDialogue();
     const sources: ContextSource[] = [];
@@ -313,7 +313,7 @@ export class TalkModule implements NimbiModule {
         say(`  heard ${who ? `${who.name}'s ` : ''}${event} (closeness ${stage}${again ? ', reacted to one lately' : ''} -> ${Math.round(p * 100)}%): ${yes ? 'reacting' : 'letting it pass'}`);
         if (!yes) return false;
         soundAt = now();
-        talker.hear(who ? mark(who.name, line) : line);
+        talker.hear(who ? mark(who.name, line) : line, undefined, who?.id);
         return true;
       };
 
@@ -418,7 +418,7 @@ export class TalkModule implements NimbiModule {
         if (kind === 'backchannel') return;
         if (missed(h.name)) return;
         const line = mark(h.name, text);
-        if (free) talker.hear(line);
+        if (free) talker.hear(line, undefined, h.userId);
         else dialogue.push({ role: 'user', text: line });
       });
       spoken = talker;
@@ -431,7 +431,7 @@ export class TalkModule implements NimbiModule {
       memory?.heard({ text, kind: 'turn', source: 'text', durationMs: 0, speakerId: from });
       bus.emit('brain.heard', { kind: 'turn', text, durationMs: 0, duringSpeech: false, laughed: false, via: 'text' });
       // marked with the name, so the reply model does not take them for the owner
-      spoken?.hear(name ? mark(name, text) : text);
+      spoken?.hear(name ? mark(name, text) : text, undefined, from);
     };
     const service: TalkService = {
       get busy() {
