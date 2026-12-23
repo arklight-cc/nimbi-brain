@@ -419,8 +419,9 @@ export const personaSchema = z
             retry: z.string(),
             /** {topic} {problem}. */
             about: z.string(),
-            noActivity: z.string(),
-            noResult: z.string(),
+            /** Not used since 2026-12-24 (no longer checked); still allowed, so older personas load. */
+            noActivity: z.string().optional(),
+            noResult: z.string().optional(),
             noWhen: z.string(),
             futureNotOpen: z.string(),
             lostDates: z.string(),

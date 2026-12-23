@@ -88,7 +88,7 @@ strip = '[\s、。，．,.!！?？「」『』…ー〜~・]'
 # words for that day only: a fact with one of these is a passing state, not a fact
 todayOnly = '今日|今夜|今朝|さっき|今から|明日|昨日|今晩'
 # words about what is coming: an event with one of these is still going on
-future = '明日|あした|あさって|明後日|来週|来月|今度|週末に|予定'
+future = '明日|あした|あさって|明後日|来週|来月|今度の|週末に|予定'
 # words about the past: then a plan may have started earlier, and its date is left as it is
 past = '昨日|きのう|おととい|一昨日|先週|先月|この前|前に|日前|週間前|か月前'
 # a result: a summary of something that went well or badly has one of these

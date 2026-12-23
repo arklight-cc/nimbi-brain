@@ -99,7 +99,7 @@ export const langSchema = z.object({
       future: regex,
       /** Words about the past: a plan with one may have started earlier. */
       past: regex,
-      /** A summary of something that went well or badly has one of these. */
+      /** A summary of something that went well or badly has one of these (not checked since 2026-12-24). */
       result: regex,
       /** Every summary says when. */
       when: regex,

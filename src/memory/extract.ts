@@ -288,14 +288,13 @@ export function isSmallTalkOnly(w: MemoryWords, span: Pick<TurnRow, 'role' | 'te
   return span.filter((t) => t.role === 'user').every((t) => contentAfterSmallTalk(t.text, w.lang.phrases!) < 4);
 }
 
-/** The summary rules. Returns what is broken (empty when nothing). */
-export function checkSummary(w: MemoryWords, e: Pick<ExtractedEvent, 'summary' | 'activity' | 'outcome'>): string[] {
-  const x = w.m.extract;
-  const out: string[] = [];
-  if (!norm(w, e.summary).includes(norm(w, e.activity))) out.push(fill(x.noActivity, { activity: e.activity }));
-  if (e.outcome !== 'neutral' && !new RegExp(w.l.result, 'u').test(e.summary)) out.push(x.noResult);
-  if (!new RegExp(w.l.when, 'u').test(e.summary)) out.push(x.noWhen);
-  return out;
+/**
+ * The summary rule worth asking again for: when it happened. Returns what is broken (empty when nothing).
+ * The activity's name word for word and a result word are asked for in the instructions but not checked (2026-12-24):
+ * both are kept in fields of their own, and asking again for them (33 of 48 extractions) mostly changed nothing.
+ */
+export function checkSummary(w: MemoryWords, e: Pick<ExtractedEvent, 'summary'>): string[] {
+  return new RegExp(w.l.when, 'u').test(e.summary) ? [] : [w.m.extract.noWhen];
 }
 
 /**

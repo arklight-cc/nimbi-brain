@@ -4,6 +4,9 @@ import { join } from 'node:path';
 import { Kernel, type LlmJsonRequest, type NimbiModule } from '@arklight/nimbi-kernel';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConversationLog, MemoryModule, MemoryStore, PersonaModule } from '../src/index.ts';
+import { loadLang } from '../src/lang.ts';
+import { memoryWords, sanitize } from '../src/memory/extract.ts';
+import { loadPersona } from '../src/persona.ts';
 
 const fixtures = join('test', 'fixtures');
 const provider = (id: string, impl: unknown): NimbiModule => ({ id, provides: [id], start: async (ctx) => ctx.services.provide(id as never, impl as never), stop: async () => {} });
@@ -188,6 +191,23 @@ describe('the conversation log', () => {
   });
 });
 
+describe('what is asked again for', () => {
+  const w = memoryWords(loadPersona(join(fixtures, 'persona-ja')), loadLang(join(fixtures, 'lang-ja')));
+  const turns = [{ id: 1, session_id: 's', role: 'user', text: '音が出なくなってたけど直したよ', started_at: 0, ended_at: null, interrupted: 0, kind: 'turn', source: 'voice', speaker_id: null }] as unknown as Parameters<typeof sanitize>[2];
+  const broken = (e: object, facts: object[] = []) =>
+    sanitize(w, { events: [{ topic: '音', activity: 'トラブル解決', outcome: 'success', summary: '今日、ユーザーは音のトラブルを解決した。', details: [], open: false, turnFrom: 1, turnTo: 1, ...e }], facts }, turns, []).violations;
+
+  it('not the activity word for word, a result word, or only "some other time"', () => {
+    expect(broken({})).toEqual([]);
+    expect(broken({ summary: '今日、ユーザーは直した話をして、また今度にすると言った。' })).toEqual([]);
+  });
+
+  it('still when it happened, and a plan that is not going on', () => {
+    expect(broken({ summary: 'ユーザーは音のトラブルを解決した。' })).toHaveLength(1);
+    expect(broken({ summary: '今日、ユーザーは今度の土曜に出かけると言った。' })).toHaveLength(1);
+    expect(broken({ summary: '今日、ユーザーは明日出かけると言った。' })).toHaveLength(1);
+  });
+});
 
 describe('looking at memory by hand', () => {
   beforeEach(() => {
